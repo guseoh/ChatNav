@@ -67,5 +67,7 @@ test('popup only reads on open and dispatches the selected duplicate by key',asy
  assert.equal(events[1].key,2);
  assert.equal(events[1].type,'chatnav:jump');
  await fields.get('footer button').onclick();
- assert.equal(events[2].type,'chatnav:scan');
+ assert.equal(events[2].type,'chatnav:refresh');
+ await fields.get('#scan').onclick();
+ assert.ok(events.some(e=>e.type==='chatnav:scan'));
 });
