@@ -36,12 +36,14 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    const hit=list.querySelector('.on');
    if(hit)list.scrollTop=hit.offsetTop-list.offsetTop-list.clientHeight/2;
  }
+ let marked;
+ const controls=new Map();
  function track(){
    index.active=ChatNavTravel.trackPosition(index);
-   for(const b of shadow.querySelectorAll('[data-index]')){
-     const on=index.rows[b.dataset.index]?.id===index.active;
-     if(b.classList.contains('on')!==on)b.classList.toggle('on',on);
-   }
+   if(marked===index.active)return;
+   for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
+   marked=index.active;
+   for(const b of controls.get(marked)||[])b.classList.toggle('on',true);
  }
  const back=$('#back'), historyStack=[];
  let epoch=0,cacheTimer,hydrating=false;
@@ -50,7 +52,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(hydrating||!index.rows.length)return;
    clearTimeout(cacheTimer);
    cacheTimer=setTimeout(()=>cache('store',index.rows.filter(r=>typeof r.id==='string')
-     .map(({id,text})=>({id,text:text.slice(0,360),offset:index.offsets.get(id)}))),220);
+     .map(({id,text,order})=>({id,order,text:text.slice(0,360),offset:index.offsets.get(id)}))),220);
  }
  async function restore(){
    const token=++epoch;
@@ -60,6 +62,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    hydrating=false;
    if(saved?.length){
      index.rows=ChatNavAdapter.merge(saved,index.rows);
+     if(index.rows.every(r=>Number.isInteger(r.order)))index.rows.sort((a,b)=>a.order-b.order);
      for(const r of saved)if(Number.isFinite(r.offset)&&!index.offsets.has(r.id))index.offsets.set(r.id,r.offset);
      if(!host.isConnected){document.body.append(host);fit()}
      draw();
@@ -74,14 +77,14 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    schedule();
  }
  back.onclick=undo;
- function jump(id){
-   route();stop();scan();
+ async function jump(id){
+   route();stop();if(!index.nodes.get(id)?.isConnected)scan();
    historyStack.push(nav.container().scrollTop);
    if(historyStack.length>20)historyStack.shift();
    back.hidden=false;
-   if(index.nodes.get(id)?.isConnected)return land(id);
+   if(index.nodes.get(id)?.isConnected){land(id);return true}
    if(mode==='mini')show('float');
-   travel(id);
+   return travel(id);
  }
  // A popup can outlive a route change. Never apply its selection to a new page.
  const pageToken = new Map();
@@ -90,19 +93,20 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(sender.id!==chrome.runtime.id || !msg?.type?.startsWith('chatnav:'))return;
    route();
    if(msg.type==='chatnav:list'){
-     scan();
+     if(!nav.busy&&(job||!index.rows.length))scan();
      const items=index.rows.map(({id,text})=>{
        if(!pageToken.has(id))pageToken.set(id,++sequence);
        return {key:pageToken.get(id),text,current:id===index.active};
      });
-     reply({path:index.path,items,canGoBack:!!historyStack.length});
+     reply({path:index.path,items,busy:nav.busy,canGoBack:!!historyStack.length});
      return;
    }
    if(msg.path!==index.path){reply({ok:false});return}
    if(msg.type==='chatnav:jump'){
      const row=index.rows.find(x=>pageToken.get(x.id)===msg.key&&x.text===msg.text);
      if(!row){reply({ok:false});return}
-     jump(row.id);
+     jump(row.id).then(ok=>reply({ok,miss:!ok}),()=>reply({ok:false}));
+     return true;
    }else if(msg.type==='chatnav:back'){
      undo();
    }else if(msg.type==='chatnav:clear'){
@@ -118,10 +122,11 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  window.addEventListener('wheel',e=>{if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}},{capture:true,passive:true});
  function draw(){
    const scroll=list.scrollTop,miniScroll=rail.scrollTop;
-   list.replaceChildren();rail.replaceChildren();
+   marked=undefined;controls.clear();list.replaceChildren();rail.replaceChildren();
    const term=search.value.trim().toLowerCase();
    index.rows.forEach(({id,text},i)=>{
-     const button=()=>{const b=document.createElement('button');b.dataset.index=i;b.title=text;b.setAttribute('aria-label',text);b.onclick=()=>jump(id);return b};
+     const pair=[];controls.set(id,pair);
+     const button=()=>{const b=document.createElement('button');pair.push(b);b.dataset.index=i;b.title=text;b.setAttribute('aria-label',text);b.onclick=()=>jump(id);return b};
      rail.append(button());
      if(!text.toLowerCase().includes(term))return;
      const b=button(),n=document.createElement('span'),e=document.createElement('em');
@@ -144,9 +149,11 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    const fresh=ChatNavAdapter.extract(document,location.pathname.match(/\/c\/([^/]+)/)?.[1]);
    const container=nav.container();
    const dirty=index.update(fresh,container,direction);
+   if(dirty||direction||!index.offsets.size||fresh.some(r=>!index.offsets.has(r.id))){
    const origin=container===document.scrollingElement?0:container.getBoundingClientRect?.().top||0;
    for(const {id,node} of fresh){
      index.offsets.set(id,container.scrollTop+node.getBoundingClientRect().top-origin-84);
+   }
    }
    if(dirty)persist();
    if(index.rows.length&&!host.isConnected){document.body.append(host);fit()}
@@ -168,7 +175,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  observer.observe(document.body,{childList:true,subtree:true,characterData:true});
  window.navigation?.addEventListener('currententrychange',route);
  window.addEventListener('popstate',route);
- window.addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;track()})},true);
+ window.addEventListener('scroll',()=>{if(!nav.busy&&!raf)raf=requestAnimationFrame(()=>{raf=0;track()})},true);
  window.addEventListener('resize',fit);
  rail.onkeydown=e=>{if(e.key==='ArrowLeft'){show('float');search.focus()}};
  rail.onmouseenter=()=>{clearTimeout(timer);timer=setTimeout(()=>show('float'),180)};

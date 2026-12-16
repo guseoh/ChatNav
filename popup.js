@@ -2,15 +2,52 @@ const input=document.querySelector('input');
 const list=document.querySelector('main');
 const statusLine=document.querySelector('[role=status]');
 const scanButton=document.querySelector('footer button');
-let tabId, snapshot;
+let tabId, snapshot, serial=0;
 async function select(type,item){
+  const request=++serial;
   try{
     const result=await chrome.tabs.sendMessage(tabId,{
       type:'chatnav:'+type,path:snapshot.path,key:item?.key,text:item?.text
     });
-    if(result?.ok)return window.close();
+    if(request!==serial)return;
+    if(result?.miss){
+      document.querySelector('#back').hidden=false;
+      statusLine.textContent='위치 미확인 · 전체 탐색 필요';
+      return;
+    }
+    if(result?.ok){
+      if(type==='jump'){
+        for(const row of snapshot.items)row.current=row.key===item.key;
+        for(const button of list.children){
+          if(button.key===item.key)button.setAttribute('aria-current','true');
+          else button.removeAttribute?.('aria-current');
+        }
+        document.querySelector('#back').hidden=false;
+        statusLine.textContent='이동 완료';
+      }else if(type==='scan'){
+        statusLine.textContent='탐색 중…';
+        refreshScan(request);
+      }else await load();
+      return;
+    }
   }catch{}
   statusLine.textContent='대화가 바뀌었습니다. 다시 열어 주세요.';
+}
+async function refreshScan(request){
+  try{
+    while(request===serial){
+      await new Promise(resolve=>setTimeout(resolve,600));
+      if(request!==serial)return;
+      const next=await chrome.tabs.sendMessage(tabId,{type:'chatnav:list',path:snapshot.path});
+      if(request!==serial||next.path!==snapshot.path)return;
+      if(!next.busy||next.items.length!==snapshot.items.length){
+        const y=list.scrollTop;
+        snapshot=next;render();list.scrollTop=y;
+      }
+      if(!next.busy)return;
+      statusLine.textContent='탐색 중…';
+    }
+  }catch{statusLine.textContent='다시 열어 주세요.'}
 }
 function render(){
   list.replaceChildren();
@@ -27,7 +64,7 @@ function render(){
       mark.textContent=item.text.slice(start,start+term.length);
       label.append(item.text.slice(0,start),mark,item.text.slice(start+term.length));
     }else label.textContent=item.text;
-    row.title=item.text;
+    row.key=item.key;row.title=item.text;
     if(item.current)row.setAttribute('aria-current','true');
     row.append(number,label);
     row.onclick=()=>select('jump',item);

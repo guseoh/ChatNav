@@ -20,7 +20,7 @@ test('remount changes references without changing question list',()=>{
 });
 test('direct navigation calls UI hooks around landing',()=>{
  const index=new QuestionIndex('/c/A'),events=[];
- const item=row(1,80);
+ const item=row(1,380);
  item.node.scrollIntoView=o=>events.push(o.behavior);
  item.node.parentElement={scrollHeight:400,clientHeight:100,getBoundingClientRect:()=>({top:0}),scrollBy:o=>events.push(o.top)};
  index.update([item],{scrollTop:0});
@@ -28,7 +28,7 @@ test('direct navigation calls UI hooks around landing',()=>{
  const original=global.getComputedStyle;
  try{global.getComputedStyle=()=>({overflowY:'auto'});nav.land(1)}
  finally{global.getComputedStyle=original}
- assert.deepEqual(events,['before','instant',0,'after']);
+ assert.deepEqual(events,['before',300,'after']);
 });
 test('content scripts initialize in manifest order',()=>{
  const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
@@ -56,11 +56,14 @@ test('popup only reads on open and dispatches the selected duplicate by key',asy
    assert.equal(id,2);events.push(msg);
    return msg.type==='chatnav:list'?{path:'/c/A',items:[{key:1,text:'진행'},{key:2,text:'진행'},{key:3,text:'Java'}]}:{ok:true};
  }}};
- await vm.runInNewContext(fs.readFileSync(require.resolve('../popup.js'),'utf8'),{document,chrome,window:{close(){}}});
+ await vm.runInNewContext(fs.readFileSync(require.resolve('../popup.js'),'utf8'),{document,chrome,window:{close(){events.push("closed")}}});
  assert.deepEqual(events.map(e=>e.type),['chatnav:list']);
  const search=fields.get('input');search.value='진행';search.oninput();
  assert.equal(fields.get('main').childElementCount,2);
  await fields.get('main').children[1].onclick();
+ assert.equal(events.length,2);
+ assert.equal(fields.get('input').value,'진행');
+ assert.equal(fields.get('#back').hidden,false);
  assert.equal(events[1].key,2);
  assert.equal(events[1].type,'chatnav:jump');
  await fields.get('footer button').onclick();
