@@ -1,7 +1,8 @@
 const input=document.querySelector('input');
 const list=document.querySelector('main');
 const statusLine=document.querySelector('[role=status]');
-const scanButton=document.querySelector('footer button');
+const refreshButton=document.querySelector('footer button');
+const scanButton=document.querySelector('#scan');
 let tabId, snapshot, serial=0;
 async function select(type,item){
   const request=++serial;
@@ -13,7 +14,7 @@ async function select(type,item){
     if(request!==serial)return;
     if(result?.miss){
       document.querySelector('#back').hidden=!result.canGoBack;
-      statusLine.textContent='위치 미확인 · 전체 탐색 필요';
+      statusLine.textContent='현재 페이지에 질문 위치 없음';
       return;
     }
     if(result?.ok){
@@ -29,7 +30,7 @@ async function select(type,item){
       }else if(type==='scan'){
         statusLine.textContent='탐색 중…';
         refreshScan(request);
-      }else await load();
+      }else await load(true);
       return;
     }
   }catch{}
@@ -73,12 +74,13 @@ function render(){
     row.onclick=()=>select('jump',item);
     list.append(row);
   });
-  document.querySelector('#count').textContent=list.childElementCount+' / '+snapshot.items.length;
-  statusLine.textContent=term&&!list.children.length?'검색 결과 없음':snapshot.items.length?'확인된 질문 기준':'확인된 질문 없음';
+  document.querySelector('#count').textContent=(term?list.childElementCount+' / ':'')+snapshot.items.length;
+  statusLine.textContent=term&&!list.children.length?'검색 결과 없음':snapshot.items.length?'확인한 질문 · 전체 수 미확인':'확인된 질문 없음';
   list.scrollTop=0;
   if(!term)list.querySelector('[aria-current]')?.scrollIntoView({block:'center'});
 }
-async function load(){
+async function load(preserve=false){
+  const y=list.scrollTop;
   try{
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     tabId=tab.id;
@@ -89,11 +91,12 @@ async function load(){
     input.disabled=true;
     return;
   }
-  scanButton.hidden=!snapshot.items.length&&!snapshot.path.includes('/c/');
+  refreshButton.hidden=false;
   const back=document.querySelector('#back');
   back.hidden=!snapshot.canGoBack;
   back.onclick=()=>select('back');
   document.querySelector('#clear').onclick=()=>select('clear');
+  refreshButton.onclick=()=>select('refresh');
   scanButton.onclick=()=>select('scan');
   input.oninput=render;
   document.onkeydown=e=>{
@@ -108,5 +111,6 @@ async function load(){
     }
   };
   render();
+  if(preserve)list.scrollTop=y;
 }
 load();
