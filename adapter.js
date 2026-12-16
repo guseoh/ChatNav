@@ -38,6 +38,34 @@ const ChatNavAdapter = (() => {
     }
     return result;
   }
-  return {extract,merge,user};
+  // Keep the question history separate from transient page nodes.
+  class QuestionIndex {
+    constructor(path) { this.reset(path); }
+
+    reset(path) {
+      this.path = path;
+      this.rows = [];
+      this.nodes = new Map();
+      this.offsets = new Map();
+      this.active = undefined;
+      this.scroller = null;
+      this.lastY = undefined;
+    }
+
+    update(fresh, scroller, direction) {
+      const y = scroller.scrollTop;
+      const dir = direction || (scroller === this.scroller && y < this.lastY ? -1 : 1);
+      this.scroller = scroller;
+      this.lastY = y;
+      const next = merge(this.rows, fresh.map(({id, text}) => ({id, text})), dir);
+      const changed = next.length !== this.rows.length ||
+        next.some(({id, text}, i) => id !== this.rows[i]?.id || text !== this.rows[i]?.text);
+      this.nodes = new Map(fresh.map(({id, node}) => [id, node]));
+      this.rows = next;
+      return changed;
+    }
+  }
+
+  return {extract,merge,user,QuestionIndex};
 })();
 if(typeof module!=='undefined')module.exports=ChatNavAdapter;

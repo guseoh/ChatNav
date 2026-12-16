@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>ChatNav · 내 질문</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:0;width:320px;padding:12px;background:#1e1e1e;color:#eee;font:13px/1.6 system-ui,sans-serif}
+header,footer{display:flex;align-items:center;justify-content:space-between;padding:0 5px}
+strong{font-size:15px}span,footer{font-size:12px;color:#aaa}
+input,button{font:inherit;color:inherit;background:transparent;border:0;border-radius:6px}
+input{width:100%;padding:7px 10px;background:#151515;margin:9px 0}
+button{cursor:pointer;padding:5px 8px}button:hover{background:#303030}
+main{overflow:auto;max-height:355px;scrollbar-width:thin}
+main button{display:flex;width:100%;text-align:left;gap:9px}
+em{font-style:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+[aria-current=true]{background:#383838;box-shadow:inset 2px 0 #eee}
+:focus-visible{outline:1px solid white;outline-offset:-1px}
+footer{margin-top:8px;border-top:1px solid #333;padding-top:6px}footer button{color:white;white-space:nowrap}mark{background:#555;color:white}
+</style>
+<header><strong>내 질문</strong><span id="count"></span><button id="back" hidden>↩ 이전 위치</button></header>
+<input type="search" placeholder="질문 검색" aria-label="질문 검색" autofocus>
+<main></main>
+<footer><span role="status">목록을 불러오는 중…</span><button hidden title="대화를 자동 스크롤하며 질문을 찾습니다">전체 탐색</button><button id="clear" title="저장한 질문을 지우고 화면에 있는 질문만 다시 표시합니다">캐시 삭제</button></footer>
+<script src="popup.js"></script>
+</html>

@@ -19,6 +19,7 @@ jobs:
           node --check adapter.js
           node --check panel.js
           node --check travel.js
+          node --check popup.js
           node --check worker.js
           node --test tests/*.test.js
   publish:
@@ -36,7 +37,7 @@ jobs:
           tag="v$version"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
           file="ChatNav-$version.zip"
-          zip -X "$file" manifest.json adapter.js panel.js travel.js worker.js icon*.png
+          zip -X "$file" manifest.json adapter.js panel.js travel.js worker.js popup.js popup.html icon*.png
           unzip -t "$file"
           sha256sum "$file" > "$file.sha256"
           gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --title "ChatNav $tag" --notes-file RELEASE.md

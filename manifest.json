@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatNav",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "ChatGPT에서 내가 보낸 질문을 찾아 이동합니다.",
   "permissions": [
     "storage"
@@ -25,16 +25,17 @@
     "48": "icon48.png",
     "128": "icon128.png"
   },
-  "background": {
-    "service_worker": "worker.js"
-  },
   "action": {
-    "default_title": "ChatNav · 전체 질문 열기",
+    "default_title": "ChatNav · 내 질문",
     "default_icon": {
       "16": "icon16.png",
       "32": "icon32.png",
       "48": "icon48.png",
       "128": "icon128.png"
-    }
+    },
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
   }
 }
