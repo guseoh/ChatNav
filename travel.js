@@ -48,10 +48,22 @@ const ChatNavTravel=(()=>{
      }
      return document.querySelector('.thread-scroll-container')||document.scrollingElement||document.documentElement;
    }
+   // A turn wrapper can survive while its message bubble is virtualized.
+   function anchorFor(id){
+     if(typeof id!=='string'||!globalThis.CSS?.escape)return null;
+     const key=CSS.escape(id);
+     const wrapper=document.querySelector('[data-turn-key="'+key+'"],[data-turn-id="'+key+'"],[data-message-id="'+key+'"]');
+     if(wrapper)return wrapper;
+     const order=index.rows.find(row=>row.id===id)?.order;
+     if(!Number.isSafeInteger(order))return null;
+     return document.querySelector('[data-testid="conversation-turn-'+order+'"]');
+   }
    async function travel(id){
      stop();const token=generation;
      busy=true;onStart();
-     const el=container(index.nodes.get(id)),reverse=getComputedStyle(el).flexDirection==='column-reverse';
+     const mounted=index.nodes.get(id);
+     const anchorNode=id!=null&&!mounted?.isConnected?anchorFor(id):null;
+     const el=container(anchorNode||mounted),reverse=getComputedStyle(el).flexDirection==='column-reverse';
      if(id!=null){
        const start=el.scrollTop;
        const valid=()=>token===generation&&index.path===location.pathname&&el.isConnected;
@@ -59,14 +71,16 @@ const ChatNavTravel=(()=>{
        let ok=false;
        try{
          if(!index.nodes.get(id)?.isConnected){
-           const hint=index.offsets.get(id);
+           const hint=anchorNode?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):index.offsets.get(id);
            if(!Number.isFinite(hint))return false;
            const dir=hint<start?-1:1;
            el.scrollTo({top:hint,behavior:'instant'});
-           for(const delay of [60,220]){
+           // Observe remounts via the panel observer, avoiding repeated full scans.
+           const delays=typeof MutationObserver==='undefined'?[60,220]:[70,120,150,150,200,220];
+           for(const delay of delays){
              await wait(delay);
              if(!valid())return false;
-             if(!index.nodes.get(id)?.isConnected)scan(dir);
+             if(!index.nodes.get(id)?.isConnected&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
              if(index.nodes.get(id)?.isConnected)break;
            }
          }
