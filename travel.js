@@ -62,6 +62,17 @@ const ChatNavTravel=(()=>{
      try{
        if(id!=null){
          const dir=idx(id)<idx(index.nodes.keys().next().value)?-1:1;
+         // Coordinates are hints. Only a remounted matching ID completes the jump.
+         const hint=index.offsets.get(id);
+         if(Number.isFinite(hint)){
+           el.scrollTo({top:hint,behavior:'instant'});
+           for(const delay of [50,100,180]){
+             await wait(delay);
+             if(cancelled())return;
+             read(dir);
+             if(hit()){found=true;land(id);return}
+           }
+         }
          const end=idx(id)===0||idx(id)===index.rows.length-1;
          await run(dir,end);
          if(!cancelled()&&!hit())await run(-dir);

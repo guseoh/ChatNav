@@ -46,6 +46,7 @@ const ChatNavAdapter = (() => {
       this.path = path;
       this.rows = [];
       this.nodes = new Map();
+      this.offsets = new Map();
       this.active = undefined;
       this.scroller = null;
       this.lastY = undefined;

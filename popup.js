@@ -50,6 +50,10 @@ async function load(){
     return;
   }
   scanButton.hidden=!snapshot.items.length&&!snapshot.path.includes('/c/');
+  const back=document.querySelector('#back');
+  back.hidden=!snapshot.canGoBack;
+  back.onclick=()=>select('back');
+  document.querySelector('#clear').onclick=()=>select('clear');
   scanButton.onclick=()=>select('scan');
   input.oninput=render;
   document.onkeydown=e=>{
