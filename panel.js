@@ -52,7 +52,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(hydrating||!index.rows.length)return;
    clearTimeout(cacheTimer);
    cacheTimer=setTimeout(()=>cache('store',index.rows.filter(r=>typeof r.id==='string')
-     .map(({id,text,order})=>({id,order,text:text.slice(0,360),offset:index.offsets.get(id)}))),220);
+     .map(({id,text,order})=>({id,order,text:text.slice(0,360)}))),220);
  }
  async function restore(){
    const token=++epoch;
@@ -63,7 +63,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(saved?.length){
      index.rows=ChatNavAdapter.merge(saved,index.rows);
      if(index.rows.every(r=>Number.isInteger(r.order)))index.rows.sort((a,b)=>a.order-b.order);
-     for(const r of saved)if(Number.isFinite(r.offset)&&!index.offsets.has(r.id))index.offsets.set(r.id,r.offset);
+
      if(!host.isConnected){document.body.append(host);fit()}
      draw();
    }
@@ -71,7 +71,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  function undo(){
    const point=historyStack.pop();
-   if(!point)return;
+   if(point===undefined)return;
    stop();back.hidden=!historyStack.length;
    nav.container().scrollTo({top:point,behavior:'instant'});
    schedule();
@@ -96,10 +96,10 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(sender.id!==chrome.runtime.id || !msg?.type?.startsWith('chatnav:'))return;
    route();
    if(msg.type==='chatnav:list'){
-     if(!nav.busy&&(job||!index.rows.length))scan();
+     if(!nav.busy&&(job||!index.rows.length||msg.refresh))scan();
      const items=index.rows.map(({id,text})=>{
        if(!pageToken.has(id))pageToken.set(id,++sequence);
-       return {key:pageToken.get(id),text,current:id===index.active};
+       return {key:pageToken.get(id),text,current:id===index.active,mounted:!!index.nodes.get(id)?.isConnected};
      });
      reply({path:index.path,items,busy:nav.busy,canGoBack:!!historyStack.length});
      return;
@@ -115,6 +115,8 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    }else if(msg.type==='chatnav:clear'){
      stop();epoch++;hydrating=false;clearTimeout(cacheTimer);cache('clear');
      index.reset(index.path);pageToken.clear();historyStack.length=0;back.hidden=true;scan();draw();
+   }else if(msg.type==='chatnav:refresh'){
+     if(!nav.busy)scan();
    }else if(msg.type==='chatnav:scan'){
      if(!host.isConnected)document.body.append(host);
      search.value='';
@@ -143,13 +145,15 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      b.append(n,e);list.append(b);
    });
    list.scrollTop=scroll;rail.scrollTop=miniScroll;
-   $('#count').textContent=list.childElementCount+' / '+index.rows.length;
-   status.textContent=list.children.length?'불러온 질문 기준':'일치하는 질문이 없습니다.';
+   $('#count').textContent=(term?list.childElementCount+' / ':'')+index.rows.length;
+   status.textContent=list.children.length?'확인한 질문 · 전체 수 미확인':'일치하는 질문이 없습니다.';
    track();
  }
  function scan(direction){clearTimeout(job);
    job=null;
-   const fresh=ChatNavAdapter.extract(document,location.pathname.match(/\/c\/([^/]+)/)?.[1]);
+   const root=ChatNavAdapter.conversationRoot(document);
+   observeRoot(root);
+   const fresh=ChatNavAdapter.extract(root,location.pathname.match(/\/(?:u?c)\/([^/]+)/)?.[1]);
    const container=nav.container(fresh[0]?.node);
    const dirty=index.update(fresh,container,direction);
    if(fresh.length&&(dirty||direction||fresh.some(r=>!index.offsets.has(r.id)))){
@@ -168,18 +172,30 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function route(){
    if(index.path===location.pathname)return;
    stop();clearTimeout(cacheTimer);pageToken.clear();historyStack.length=0;back.hidden=true;
-   index.reset(location.pathname);restore();search.value='';host.remove();fit();draw();schedule();
+   index.reset(location.pathname);observeRoot(ChatNavAdapter.conversationRoot(document));restore();search.value='';host.remove();fit();draw();schedule();
  }
+ let observed;
  const observer=new MutationObserver(changes=>{
    route();
    if(job)return;
    for(const c of changes){
-     if(c.target.closest?.('[data-message-author-role="assistant"]'))continue;
+     if(c.target.closest?.('[data-message-author-role="assistant"],[data-message-role="assistant"]'))continue;
      if(c.target.parentElement?.closest(ChatNavAdapter.user)||c.target.matches?.(ChatNavAdapter.user)){schedule();return}
      for(const n of [...c.addedNodes,...c.removedNodes])if(n.nodeType===1&&n!==host&&(n.matches(ChatNavAdapter.user)||n.querySelector(ChatNavAdapter.user))){schedule();return}
    }
  });
- observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+ function observeRoot(root){
+   if(root===observed)return;
+   observer.disconnect?.();
+   observed=root;
+   observer.observe(root===document?document.body:root,{childList:true,subtree:true,characterData:true});
+ }
+ const shellObserver=new MutationObserver(()=>{
+   route();
+   if(observed&&!observed.isConnected&&observed!==document)schedule();
+ });
+ shellObserver.observe(document.body,{childList:true,subtree:true});
+
  window.navigation?.addEventListener('currententrychange',route);
  window.addEventListener('popstate',route);
  window.addEventListener('scroll',()=>{if(!nav.busy&&!raf)raf=requestAnimationFrame(()=>{raf=0;track()})},true);

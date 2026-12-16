@@ -1,6 +1,10 @@
 const ChatNavAdapter = (() => {
-  const user = '[data-user-message-bubble],[data-message-author-role="user"],[data-turn="user"]';
-  const wrapper = '[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"]';
+  const user = '[data-user-message-bubble],[data-message-author-role="user"],[data-turn="user"],[data-message-role="user"]';
+  const wrapper = '[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"],[data-message-role="user"][id]';
+  function conversationRoot(doc) {
+    return doc.querySelector('[data-conversation-transcript]') ||
+      doc.querySelector('main') || doc;
+  }
   function extract(root, cid) {
     const items = new Map();
     for (const node of root.querySelectorAll(user)) {
@@ -9,11 +13,15 @@ const ChatNavAdapter = (() => {
       const owner = node.closest('[data-chatgpt-selection-conversation-id]')?.getAttribute('data-chatgpt-selection-conversation-id');
       if (owner && cid && owner !== cid) continue;
       const author=node.querySelector('[data-message-author-role="user"]')||node;
-      const bubble=author.querySelector('[data-user-message-bubble]')||author;
+      const child=author.querySelector('[data-user-message-bubble]');
+      if(turn.getAttribute('data-message-role')==='user'&&!child&&turn===author)continue;
+      const bubble=child||author;
       const id = turn.getAttribute('data-turn-key') || turn.getAttribute('data-turn-id') ||
-        author.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || turn.getAttribute('data-testid') || bubble;
+        author.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || turn.getAttribute('id') || turn.getAttribute('data-testid') || bubble;
       const content = bubble.querySelector('.whitespace-pre-wrap') || bubble;
-      const text = content.textContent.replace(/\s+/g,' ').trim() || (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
+      const words=content.textContent.replace(/\s+/g,' ').trim();
+      if(!words&&!bubble.querySelector('img, [data-testid*="attachment"], a[href]'))continue;
+      const text=words||(bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
       const seq=turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/);
       items.set(id,{id,text,node:bubble,order:seq?Number(seq[1]):undefined});
     }
@@ -64,7 +72,7 @@ const ChatNavAdapter = (() => {
       const next = merge(this.rows, fresh.map(({id, text, order}) => ({id, text, order})), dir);
       if(next.length && next.every(r=>Number.isInteger(r.order)))next.sort((a,b)=>a.order-b.order);
       const changed = next.length !== this.rows.length ||
-        next.some(({id, text}, i) => id !== this.rows[i]?.id || text !== this.rows[i]?.text);
+        next.some(({id, text, order}, i) => id !== this.rows[i]?.id || text !== this.rows[i]?.text || order !== this.rows[i]?.order);
       this.mounted=fresh.map(({id,node})=>[id,node]);
       this.nodes=new Map(this.mounted);
       this.rows = next;
@@ -72,6 +80,6 @@ const ChatNavAdapter = (() => {
     }
   }
 
-  return {extract,merge,user,QuestionIndex};
+  return {extract,merge,user,conversationRoot,QuestionIndex};
 })();
 if(typeof module!=='undefined')module.exports=ChatNavAdapter;

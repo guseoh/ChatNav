@@ -52,7 +52,7 @@ const ChatNavTravel=(()=>{
    function anchorFor(id){
      if(typeof id!=='string'||!globalThis.CSS?.escape)return null;
      const key=CSS.escape(id);
-     const wrapper=document.querySelector('[data-turn-key="'+key+'"],[data-turn-id="'+key+'"],[data-message-id="'+key+'"]');
+     const wrapper=document.querySelector('[data-turn-key="'+key+'"],[data-turn-id="'+key+'"],[data-message-id="'+key+'"],[data-message-role="user"][id="'+key+'"]');
      if(wrapper)return wrapper;
      const order=index.rows.find(row=>row.id===id)?.order;
      if(!Number.isSafeInteger(order))return null;
@@ -110,7 +110,7 @@ const ChatNavTravel=(()=>{
        }finally{
          if(valid()&&!ok){
            if(el.scrollTop!==start)el.scrollTo({top:start,behavior:'instant'});
-           report('질문 위치를 확인하지 못했습니다. 전체 탐색으로 위치를 갱신해 주세요.');
+           report('현재 페이지에 질문 위치가 없습니다. 대화에서 해당 질문을 불러온 뒤 다시 선택해 주세요.');
          }
          if(token===generation)busy=false;
        }
