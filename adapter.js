@@ -4,15 +4,18 @@ const ChatNavAdapter = (() => {
   function extract(root, cid) {
     const items = new Map();
     for (const node of root.querySelectorAll(user)) {
+      if(node.parentElement?.closest(user))continue;
       const turn = node.closest(wrapper) || node;
       const owner = node.closest('[data-chatgpt-selection-conversation-id]')?.getAttribute('data-chatgpt-selection-conversation-id');
       if (owner && cid && owner !== cid) continue;
-      const bubble = node.querySelector('[data-user-message-bubble],[data-message-author-role="user"]') || node;
+      const author=node.querySelector('[data-message-author-role="user"]')||node;
+      const bubble=author.querySelector('[data-user-message-bubble]')||author;
       const id = turn.getAttribute('data-turn-key') || turn.getAttribute('data-turn-id') ||
-        bubble.getAttribute('data-message-id') || turn.getAttribute('data-testid') || bubble;
+        author.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || turn.getAttribute('data-testid') || bubble;
       const content = bubble.querySelector('.whitespace-pre-wrap') || bubble;
       const text = content.textContent.replace(/\s+/g,' ').trim() || (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
-      items.set(id,{id,text,node:bubble});
+      const seq=turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/);
+      items.set(id,{id,text,node:bubble,order:seq?Number(seq[1]):undefined});
     }
     return [...items.values()];
   }
@@ -46,6 +49,7 @@ const ChatNavAdapter = (() => {
       this.path = path;
       this.rows = [];
       this.nodes = new Map();
+      this.mounted=[];
       this.offsets = new Map();
       this.active = undefined;
       this.scroller = null;
@@ -57,10 +61,12 @@ const ChatNavAdapter = (() => {
       const dir = direction || (scroller === this.scroller && y < this.lastY ? -1 : 1);
       this.scroller = scroller;
       this.lastY = y;
-      const next = merge(this.rows, fresh.map(({id, text}) => ({id, text})), dir);
+      const next = merge(this.rows, fresh.map(({id, text, order}) => ({id, text, order})), dir);
+      if(next.length && next.every(r=>Number.isInteger(r.order)))next.sort((a,b)=>a.order-b.order);
       const changed = next.length !== this.rows.length ||
         next.some(({id, text}, i) => id !== this.rows[i]?.id || text !== this.rows[i]?.text);
-      this.nodes = new Map(fresh.map(({id, node}) => [id, node]));
+      this.mounted=fresh.map(({id,node})=>[id,node]);
+      this.nodes=new Map(this.mounted);
       this.rows = next;
       return changed;
     }

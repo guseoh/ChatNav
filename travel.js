@@ -26,13 +26,15 @@ const ChatNavTravel=(()=>{
  }
 
  function trackPosition(index, threshold=115) {
-   let active;
-   for (const row of index.rows) {
-     const node=index.nodes.get(row.id);
-     if (!node) continue;
-     if (active===undefined || node.getBoundingClientRect().top<=threshold) active=row.id;
+   const nodes=index.mounted || [...index.nodes];
+   if(!nodes.length)return index.active;
+   let lo=0,hi=nodes.length;
+   while(lo<hi){
+     const mid=(lo+hi)>>>1;
+     if(nodes[mid][1].getBoundingClientRect().top<=threshold)lo=mid+1;
+     else hi=mid;
    }
-   return active ?? index.active;
+   return nodes[Math.max(0,lo-1)][0];
  }
 
  function createNavigator(index, {scan, onStart, report, beforeLand, onLand}) {
@@ -50,46 +52,45 @@ const ChatNavTravel=(()=>{
      stop();const token=generation;
      busy=true;onStart();
      const el=container(),reverse=getComputedStyle(el).flexDirection==='column-reverse';
+     if(id!=null){
+       try{
+         const hint=index.offsets.get(id);
+         if(!Number.isFinite(hint))return false;
+         const dir=hint<el.scrollTop?-1:1;
+         el.scrollTo({top:hint,behavior:'instant'});
+         for(const delay of [50,100,180,320]){
+           await new Promise(resolve=>setTimeout(resolve,delay));
+           if(token!==generation||index.path!==location.pathname||!el.isConnected)return false;
+           if(!index.nodes.get(id)?.isConnected)scan(dir);
+           if(index.nodes.get(id)?.isConnected){land(id);return true}
+         }
+         return false;
+       }finally{
+         if(token===generation){
+           busy=false;
+           if(!index.nodes.get(id)?.isConnected)report('위치를 확인하지 못했습니다. 팝업에서 전체 탐색을 실행해 주세요.');
+         }
+       }
+     }
      const saved=el.scrollTop,anchor=[...index.nodes].find(([,n])=>n.getBoundingClientRect().bottom>80);
      const offset=anchor?.[1].getBoundingClientRect().top;
      const cancelled=()=>token!==generation||index.path!==location.pathname||!el.isConnected;
      const wait=ms=>new Promise(r=>setTimeout(r,ms));
-     const read=d=>{scan(d);report(id?'질문을 찾는 중…':'전체 질문 탐색 중 · '+index.rows.length+'개');};
-     const hit=()=>id!=null&&index.nodes.get(id)?.isConnected;
-     const run=(dir,edge=false)=>walk({el,reverse,read,stop:cancelled,wait,dir,hit,edge});
-     const idx=k=>index.rows.findIndex(x=>x.id===k);
-     let found=false,finished=false;
+     const read=d=>{scan(d);report('전체 질문 탐색 중 · '+index.rows.length+'개')};
+     const run=dir=>walk({el,reverse,read,stop:cancelled,wait,dir,hit:()=>false});
+     let finished=false;
      try{
-       if(id!=null){
-         const dir=idx(id)<idx(index.nodes.keys().next().value)?-1:1;
-         // Coordinates are hints. Only a remounted matching ID completes the jump.
-         const hint=index.offsets.get(id);
-         if(Number.isFinite(hint)){
-           el.scrollTo({top:hint,behavior:'instant'});
-           for(const delay of [50,100,180]){
-             await wait(delay);
-             if(cancelled())return;
-             read(dir);
-             if(hit()){found=true;land(id);return}
-           }
-         }
-         const end=idx(id)===0||idx(id)===index.rows.length-1;
-         await run(dir,end);
-         if(!cancelled()&&!hit())await run(-dir);
-         if(!cancelled()&&hit()){found=true;land(id);return}
-       }else{
-         const top=await run(-1);
-         if(!cancelled()&&top==='edge')finished=(await run(1))==='edge';
-       }
+       const top=await run(-1);
+       if(!cancelled()&&top==='edge')finished=(await run(1))==='edge';
      }finally{
-       if(!cancelled()&&!found){
+       if(!cancelled()){
          el.scrollTo({top:saved,behavior:'instant'});
          await wait(160);
          if(!cancelled()){
            scan();
            const origin=anchor&&index.nodes.get(anchor[0]);
            if(origin)el.scrollBy({top:origin.getBoundingClientRect().top-offset,behavior:'instant'});
-           report(id?'질문 위치를 확인하지 못했습니다. 다시 선택해 주세요.':finished?'탐색 종료 · '+index.rows.length+'개 확인':'탐색 시간 초과 · 일부 질문만 확인');
+           report(finished?'탐색 종료 · '+index.rows.length+'개 확인':'탐색 시간 초과 · 일부 질문만 확인');
          }
        }
        if(token===generation)busy=false;
@@ -98,11 +99,10 @@ const ChatNavTravel=(()=>{
    function land(id){
      const el=index.nodes.get(id);
      beforeLand();
-     el.scrollIntoView({block:'start',behavior:'instant'});
-     let sc=el.parentElement;
-     while(sc&&!(sc.scrollHeight>sc.clientHeight&&/auto|scroll/.test(getComputedStyle(sc).overflowY)))sc=sc.parentElement;
-     const delta=el.getBoundingClientRect().top-Math.max(80,(sc?.getBoundingClientRect().top||0)+16);
-     (sc||window).scrollBy({top:delta,behavior:'instant'});
+     const sc=container();
+     const origin=sc===globalThis.document?.scrollingElement?0:sc.getBoundingClientRect?.().top||0;
+     const delta=el.getBoundingClientRect().top-Math.max(80,origin+16);
+     if(Math.abs(delta)>1)sc.scrollBy({top:delta,behavior:'instant'});
      onLand();
    }
 
