@@ -34,7 +34,35 @@ test('content scripts initialize in manifest order',()=>{
  const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
  const element=()=>({style:{setProperty(){}},classList:{toggle(){}},querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}});
  const host={...element(),attachShadow:()=>({...element(),querySelector:element})};
- const env=vm.createContext({location:{pathname:'/c/A'},window:element(),document:{...element(),createElement:()=>host,scrollingElement:{scrollTop:0}},MutationObserver:class{observe(){}},chrome:{storage:{local:{get:async()=>({})}}},clearTimeout,setTimeout});
+ let handler;
+ const env=vm.createContext({location:{pathname:'/c/A'},window:element(),document:{...element(),createElement:()=>host,scrollingElement:{scrollTop:0}},MutationObserver:class{observe(){}},chrome:{runtime:{id:'nav',onMessage:{addListener(fn){handler=fn}}},storage:{local:{get:async()=>({})}}},clearTimeout,setTimeout});
  for(const name of require('../manifest.json').content_scripts[0].js)
    vm.runInContext(fs.readFileSync(path.join(__dirname,'..',name),'utf8'),env);
+
+ let reply;
+ handler({type:'chatnav:list'},{id:'nav'},value=>reply=value);
+ assert.equal(reply.path,'/c/A');
+ assert.equal(reply.items.length,0);
+ handler({type:'chatnav:jump',path:'/c/B'},{id:'nav'},value=>reply=value);
+ assert.equal(reply.ok,false);
+});
+test('popup only reads on open and dispatches the selected duplicate by key',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs');
+ const events=[];
+ function elem(){return {children:[],value:'',replaceChildren(){this.children=[]},append(...items){this.children.push(...items)},get childElementCount(){return this.children.length},setAttribute(){},querySelector(){return null}}}
+ const fields=new Map();
+ const document={createElement:elem,querySelector(s){if(!fields.has(s))fields.set(s,elem());return fields.get(s)}};
+ const chrome={tabs:{query:async()=>[{id:2}],sendMessage:async(id,msg)=>{
+   assert.equal(id,2);events.push(msg);
+   return msg.type==='chatnav:list'?{path:'/c/A',items:[{key:1,text:'진행'},{key:2,text:'진행'},{key:3,text:'Java'}]}:{ok:true};
+ }}};
+ await vm.runInNewContext(fs.readFileSync(require.resolve('../popup.js'),'utf8'),{document,chrome,window:{close(){}}});
+ assert.deepEqual(events.map(e=>e.type),['chatnav:list']);
+ const search=fields.get('input');search.value='진행';search.oninput();
+ assert.equal(fields.get('main').childElementCount,2);
+ await fields.get('main').children[1].onclick();
+ assert.equal(events[1].key,2);
+ assert.equal(events[1].type,'chatnav:jump');
+ await fields.get('footer button').onclick();
+ assert.equal(events[2].type,'chatnav:scan');
 });
