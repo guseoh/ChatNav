@@ -13,3 +13,18 @@ ChatGPT에서 내가 보낸 질문을 검색하고 해당 위치로 이동하는
 ## 개발
 
 Node.js 22 이상에서 node --test tests/*.test.js 로 테스트합니다. tests/demo.html은 예시 화면입니다. manifest.json 버전과 일치하는 v 태그를 푸시하면 GitHub Actions가 테스트 후 ZIP과 SHA-256을 게시합니다.
+
+## v0.2.0
+
+툴바의 말풍선 아이콘으로 현재 대화의 질문을 자동 탐색합니다. 탐색 중 본문이 움직일 수 있습니다. 본문에서 마우스 휠을 돌리면 중단합니다. 기존 설치 폴더의 파일을 교체한 후 확장 프로그램과 ChatGPT 탭을 새로고침하세요.
+
+## Windows에서 Git으로 업데이트
+
+PowerShell에서 최초 한 번만 실행합니다. Git for Windows가 필요합니다.
+
+~~~powershell
+git clone https://github.com/guseoh/ChatNav.git "$HOME\ChatNav"
+explorer.exe "$HOME\ChatNav"
+~~~
+
+Chrome의 chrome://extensions 에서 기존 ZIP 설치본을 사용 중지하고 개발자 모드에서 복제한 ChatNav 폴더를 등록하세요. 이후 해당 폴더의 update.cmd를 더블클릭하거나 폴더 안에서 git pull --ff-only origin main 을 실행하세요. Chrome에서 확장 프로그램을 다시 로드한 후 ChatGPT 탭도 새로고침하세요. 이 방식은 최신 main을 가져오며 정식 릴리스보다 앞설 수 있습니다.

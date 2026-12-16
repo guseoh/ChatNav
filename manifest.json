@@ -1,1 +1,40 @@
-{"manifest_version":3,"name":"ChatNav","version":"0.1.0","description":"ChatGPT에서 내가 보낸 질문을 찾아 이동합니다.","permissions":["storage"],"content_scripts":[{"matches":["https://chatgpt.com/*"],"js":["adapter.js","panel.js"],"run_at":"document_idle"}]}
+{
+  "manifest_version": 3,
+  "name": "ChatNav",
+  "version": "0.2.1",
+  "description": "ChatGPT에서 내가 보낸 질문을 찾아 이동합니다.",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "adapter.js",
+        "travel.js",
+        "panel.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "ChatNav · 전체 질문 열기",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  }
+}

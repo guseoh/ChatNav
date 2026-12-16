@@ -16,15 +16,27 @@ const ChatNavAdapter = (() => {
     }
     return [...items.values()];
   }
-  function merge(old, fresh) {
+  // A DOM snapshot is partial. Only a conversation switch resets the index.
+  function merge(old, fresh, direction=1) {
     if (!fresh.length) return old;
-    const first = old.findIndex(x=>x.id===fresh[0].id);
-    const last = old.findIndex(x=>x.id===fresh.at(-1).id);
-    const ids = new Set(fresh.map(x=>x.id));
-    if(first<0 && last<0 && !old.some(x=>ids.has(x.id))) return fresh;
-    const before = first<0 ? [] : old.slice(0,first);
-    const after = last<0 ? [] : old.slice(last+1);
-    return [...before.filter(x=>!ids.has(x.id)),...fresh,...after.filter(x=>!ids.has(x.id))];
+    const updates=new Map(fresh.map(row=>[row.id,row]));
+    const known=new Set(old.map(row=>row.id));
+    const before=new Map();
+    let pending=[],anchor;
+    for(const row of updates.values()){
+      if(!known.has(row.id)){pending.push(row);continue}
+      before.set(row.id,pending);
+      pending=[];
+      anchor=row;
+    }
+    if(!anchor)return direction<0?[...pending,...old]:[...old,...pending];
+    const result=[];
+    for(const row of old){
+      const replacement=updates.get(row.id);
+      result.push(...(before.get(row.id)||[]),replacement||row);
+      if(replacement===anchor)result.push(...pending);
+    }
+    return result;
   }
   return {extract,merge,user};
 })();
