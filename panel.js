@@ -49,13 +49,32 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(mode==='mini')show('float');
    travel(id);
  }
- chrome.runtime?.onMessage.addListener(msg=>{
-   if(msg.type!=='chatnav-open')return;
-   route();stop();scan();search.value='';
-   if(!host.isConnected)document.body.append(host);
-   show(mode==='pin'?'pin':'float');draw();search.focus({preventScroll:true});
-   if(index.rows.length||location.pathname.includes('/c/'))travel(null);
-   else status.textContent='현재 대화에 질문이 없습니다.';
+ // A popup can outlive a route change. Never apply its selection to a new page.
+ const pageToken = new Map();
+ let sequence = 0;
+ chrome.runtime?.onMessage.addListener((msg,sender,reply)=>{
+   if(sender.id!==chrome.runtime.id || !msg?.type?.startsWith('chatnav:'))return;
+   route();
+   if(msg.type==='chatnav:list'){
+     scan();
+     const items=index.rows.map(({id,text})=>{
+       if(!pageToken.has(id))pageToken.set(id,++sequence);
+       return {key:pageToken.get(id),text,current:id===index.active};
+     });
+     reply({path:index.path,items});
+     return;
+   }
+   if(msg.path!==index.path){reply({ok:false});return}
+   if(msg.type==='chatnav:jump'){
+     const row=index.rows.find(x=>pageToken.get(x.id)===msg.key&&x.text===msg.text);
+     if(!row){reply({ok:false});return}
+     jump(row.id);
+   }else if(msg.type==='chatnav:scan'){
+     if(!host.isConnected)document.body.append(host);
+     search.value='';
+     show(mode==='pin'?'pin':'float');draw();travel(null);
+   }else return;
+   reply({ok:true});
  });
  window.addEventListener('wheel',e=>{if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}},{capture:true,passive:true});
  function draw(){
@@ -86,7 +105,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function schedule(){if(!job)job=setTimeout(scan,100)}
  function route(){
    if(index.path===location.pathname)return;
-   stop();index.reset(location.pathname);search.value='';host.remove();fit();draw();schedule();
+   stop();pageToken.clear();index.reset(location.pathname);search.value='';host.remove();fit();draw();schedule();
  }
  const observer=new MutationObserver(changes=>{
    route();
