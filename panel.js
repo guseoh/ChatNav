@@ -8,13 +8,22 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
 [hidden]{display:none!important}aside,nav{z-index:2147483600}nav{max-height:78vh;overflow:auto;scrollbar-width:none}nav button:after{box-shadow:0 0 1px #111}nav button.on:after{outline:1px solid #777}.row{display:flex;align-items:center}#status{display:block;padding:3px 8px;font-size:11px}#list button{align-items:baseline}#list em{min-width:0}#list span{flex-shrink:0}#grip{touch-action:none}aside{max-height:95dvh;overflow:auto}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="row"><b>내 질문 <span id="count"></span></b><button id="pin">고정</button><button id="closeBtn" aria-label="닫기">✕</button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><span id="status" role="status"></span></aside>
 `;
  const $=s=>shadow.querySelector(s), panel=$('aside'), rail=$('nav'), list=$('#list'), search=$('#query'), pin=$('#pin'), status=$('#status');
- let rows=[],nodes=new Map(),path=location.pathname,active,mode='mini',width=284,timer,job,raf,layout,previous;
+ let mode='mini',width=284,timer,job,raf,layout,previous;
+ const index=new ChatNavAdapter.QuestionIndex(location.pathname);
+ const nav=ChatNavTravel.createNavigator(index,{
+   scan,
+   onStart:()=>clearTimeout(timer),
+   report:message=>{status.textContent=message},
+   beforeLand:()=>{if(mode!=='pin'||innerWidth<900)show('mini')},
+   onLand:track
+ });
+ const {stop,travel,land}=nav;
  const save=()=>chrome.storage.local.set({width,pinned:mode==='pin'});
  function fit(){
    host.style.setProperty('--w',width+'px');
    if(layout){layout.style.marginRight=previous;layout=null}
    const main=document.querySelector('main');
-   if(mode==='pin'&&innerWidth>=1050&&rows.length&&main&&main.clientWidth-width>=600){
+   if(mode==='pin'&&innerWidth>=1050&&index.rows.length&&main&&main.clientWidth-width>=600){
      layout=main;previous=main.style.marginRight;main.style.marginRight=width+'px';
    }
  }
@@ -28,66 +37,15 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(hit)list.scrollTop=hit.offsetTop-list.offsetTop-list.clientHeight/2;
  }
  function track(){
-   const current=rows.filter(x=>nodes.has(x.id));
-   let id=current[0]?.id??active;
-   for(const x of current)if(nodes.get(x.id).getBoundingClientRect().top<=115)id=x.id;
-   active=id;
+   index.active=ChatNavTravel.trackPosition(index);
    for(const b of shadow.querySelectorAll('[data-index]')){
-     const on=rows[b.dataset.index]?.id===active;
+     const on=index.rows[b.dataset.index]?.id===index.active;
      if(b.classList.contains('on')!==on)b.classList.toggle('on',on);
-   }
- }
- let generation=0,busy=false,lastY,scroller;
- function stop(){generation++;busy=false}
- function container(){
-   let p=nodes.values().next().value?.parentElement;
-   while(p){
-     if(p.scrollHeight>p.clientHeight&&/auto|scroll/.test(getComputedStyle(p).overflowY))return p;
-     p=p.parentElement;
-   }
-   return document.querySelector('.thread-scroll-container')||document.scrollingElement||document.documentElement;
- }
- async function travel(id){
-   stop();const token=generation;
-   busy=true;clearTimeout(timer);
-   const el=container(),reverse=getComputedStyle(el).flexDirection==='column-reverse';
-   const saved=el.scrollTop,anchor=[...nodes].find(([,n])=>n.getBoundingClientRect().bottom>80);
-   const offset=anchor?.[1].getBoundingClientRect().top;
-   const cancelled=()=>token!==generation||path!==location.pathname||!el.isConnected;
-   const wait=ms=>new Promise(r=>setTimeout(r,ms));
-   const read=d=>{scan(d);status.textContent=id?'질문을 찾는 중…':'전체 질문 탐색 중 · '+rows.length+'개'};
-   const hit=()=>id!=null&&nodes.get(id)?.isConnected;
-   const run=(dir,edge=false)=>ChatNavTravel.walk({el,reverse,read,stop:cancelled,wait,dir,hit,edge});
-   const idx=k=>rows.findIndex(x=>x.id===k);
-   let found=false,finished=false;
-   try{
-     if(id!=null){
-       const dir=idx(id)<idx(nodes.keys().next().value)?-1:1;
-       const end=idx(id)===0||idx(id)===rows.length-1;
-       await run(dir,end);
-       if(!cancelled()&&!hit())await run(-dir);
-       if(!cancelled()&&hit()){found=true;land(id);return}
-     }else{
-       const top=await run(-1);
-       if(!cancelled()&&top==='edge')finished=(await run(1))==='edge';
-     }
-   }finally{
-     if(!cancelled()&&!found){
-       el.scrollTo({top:saved,behavior:'instant'});
-       await wait(160);
-       if(!cancelled()){
-         scan();
-         const origin=anchor&&nodes.get(anchor[0]);
-         if(origin)el.scrollBy({top:origin.getBoundingClientRect().top-offset,behavior:'instant'});
-         status.textContent=id?'질문 위치를 확인하지 못했습니다. 다시 선택해 주세요.':finished?'탐색 종료 · '+rows.length+'개 확인':'탐색 시간 초과 · 일부 질문만 확인';
-       }
-     }
-     if(token===generation)busy=false;
    }
  }
  function jump(id){
    route();stop();scan();
-   if(nodes.get(id)?.isConnected)return land(id);
+   if(index.nodes.get(id)?.isConnected)return land(id);
    if(mode==='mini')show('float');
    travel(id);
  }
@@ -96,25 +54,15 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    route();stop();scan();search.value='';
    if(!host.isConnected)document.body.append(host);
    show(mode==='pin'?'pin':'float');draw();search.focus({preventScroll:true});
-   if(rows.length||location.pathname.includes('/c/'))travel(null);
+   if(index.rows.length||location.pathname.includes('/c/'))travel(null);
    else status.textContent='현재 대화에 질문이 없습니다.';
  });
- window.addEventListener('wheel',e=>{if(busy&&e.target!==host){stop();status.textContent='탐색 중단'}},{capture:true,passive:true});
- function land(id){
-   const el=nodes.get(id);
-   if(mode!=='pin'||innerWidth<900)show('mini');
-   el.scrollIntoView({block:'start',behavior:'instant'});
-   let sc=el.parentElement;
-   while(sc&&!(sc.scrollHeight>sc.clientHeight&&/auto|scroll/.test(getComputedStyle(sc).overflowY)))sc=sc.parentElement;
-   const delta=el.getBoundingClientRect().top-Math.max(80,(sc?.getBoundingClientRect().top||0)+16);
-   (sc||window).scrollBy({top:delta,behavior:'instant'});
-   track();
- }
+ window.addEventListener('wheel',e=>{if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}},{capture:true,passive:true});
  function draw(){
    const scroll=list.scrollTop,miniScroll=rail.scrollTop;
    list.replaceChildren();rail.replaceChildren();
    const term=search.value.trim().toLowerCase();
-   rows.forEach(({id,text},i)=>{
+   index.rows.forEach(({id,text},i)=>{
      const button=()=>{const b=document.createElement('button');b.dataset.index=i;b.title=text;b.setAttribute('aria-label',text);b.onclick=()=>jump(id);return b};
      rail.append(button());
      if(!text.toLowerCase().includes(term))return;
@@ -124,27 +72,21 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      b.append(n,e);list.append(b);
    });
    list.scrollTop=scroll;rail.scrollTop=miniScroll;
-   $('#count').textContent=list.childElementCount+' / '+rows.length;
+   $('#count').textContent=list.childElementCount+' / '+index.rows.length;
    status.textContent=list.children.length?'불러온 질문 기준':'일치하는 질문이 없습니다.';
    track();
  }
  function scan(direction){clearTimeout(job);
    job=null;
    const fresh=ChatNavAdapter.extract(document,location.pathname.match(/\/c\/([^/]+)/)?.[1]);
-   const sc=container(),y=sc.scrollTop;
-   const dir=direction||(sc===scroller&&y<lastY?-1:1);
-   lastY=y;scroller=sc;
-   const next=ChatNavTravel.combine(rows,fresh.map(({id,text})=>({id,text})),dir);
-   const dirty=next.length!==rows.length||next.some((x,i)=>x.id!==rows[i]?.id||x.text!==rows[i]?.text);
-   nodes=new Map(fresh.map(x=>[x.id,x.node]));
-   rows=next;
-   if(rows.length&&!host.isConnected){document.body.append(host);fit()}
+   const dirty=index.update(fresh,nav.container(),direction);
+   if(index.rows.length&&!host.isConnected){document.body.append(host);fit()}
    if(dirty)draw();else track();
  }
  function schedule(){if(!job)job=setTimeout(scan,100)}
  function route(){
-   if(path===location.pathname)return;
-   stop();scroller=null;lastY=undefined;active=undefined;path=location.pathname;rows=[];nodes.clear();search.value='';host.remove();fit();draw();schedule();
+   if(index.path===location.pathname)return;
+   stop();index.reset(location.pathname);search.value='';host.remove();fit();draw();schedule();
  }
  const observer=new MutationObserver(changes=>{
    route();
@@ -162,7 +104,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  rail.onmouseenter=()=>{clearTimeout(timer);timer=setTimeout(()=>show('float'),180)};
  rail.onmouseleave=()=>clearTimeout(timer);
  panel.onmouseenter=()=>clearTimeout(timer);
- panel.onmouseleave=()=>{if(!busy&&mode==='float'&&shadow.activeElement!==search)timer=setTimeout(()=>show('mini'),280)};
+ panel.onmouseleave=()=>{if(!nav.busy&&mode==='float'&&shadow.activeElement!==search)timer=setTimeout(()=>show('mini'),280)};
  pin.onclick=()=>{show(mode==='pin'?'float':'pin');save()};
  $('#closeBtn').onclick=()=>{show('mini');save()};
  search.oninput=draw;
