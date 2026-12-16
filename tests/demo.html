@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><title>ChatNav · 오프라인 테스트</title>
+<style>body{background:#151515;color:#eee;margin:4%;font:16px system-ui}section{min-height:48vh;border-top:1px solid #333;padding:24px}p{color:#aaa}</style>
+<button onclick="add()">질문 추가</button><main></main>
+<script>
+window.chrome=window.chrome||{};
+chrome.storage={local:{get:async()=>({}),set:async()=>{}}};
+let i=0;
+function add(){
+ const s=document.createElement('section');s.dataset.turnKey='q'+(++i);
+ s.innerHTML='<div data-user-message-bubble></div><p>예시 답변</p>';
+ s.firstChild.textContent=i+'. '+['트랜잭션 격리 수준을 설명해줘','진행','커넥션 풀의 역할은?','MVCC 동작 방식이 궁금해'][i%4];
+ document.querySelector('main').append(s)
+}
+for(let j=0;j<20;j++)add();
+</script><script src="../adapter.js"></script><script src="../panel.js"></script>
