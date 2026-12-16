@@ -36,3 +36,27 @@ test('instant hint waits for matching remount',async()=>{
  scan(){if(++calls===2)index.nodes.set('target',{isConnected:true,getBoundingClientRect:()=>({top:80}),scrollIntoView:o=>assert.equal(o.behavior,'instant')})}});
  await nav.travel('target');assert.ok(landed);assert.equal(calls,2);assert.equal(nav.busy,false);
 });
+test('missing question never starts a scroll walk',async()=>{
+ const moves=[];
+ const el={isConnected:true,scrollTop:0,scrollTo:o=>moves.push(o)};
+ global.document={querySelector:()=>el};global.location={pathname:'/c/a'};
+ global.getComputedStyle=()=>({});
+ const index=new ChatNavAdapter.QuestionIndex(location.pathname);
+ const nav=require('../travel.js').createNavigator(index,{onStart(){},scan(){},report(){}});
+ assert.equal(await nav.travel('x'),false);
+ assert.equal(moves.length,0);
+ index.offsets.set('x',700);
+ assert.equal(await nav.travel('x'),false);
+ assert.deepEqual(moves,[{top:700,behavior:'instant'}]);
+});
+test('disjoint windows use numeric turn order and bounded geometry reads',()=>{
+ const index=new ChatNavAdapter.QuestionIndex('/c/a');
+ let reads=0;
+ const rows=Array.from({length:1000},(_,order)=>({id:String(order),text:'x',order,node:{getBoundingClientRect(){reads++;return {top:(order-870)*200}}}}));
+ const sc={scrollTop:0};
+ index.update(rows.slice(500),sc);index.update(rows.slice(0,500),sc);
+ assert.deepEqual(index.rows.map(r=>r.id),rows.map(r=>r.id));
+ index.update(rows,sc);
+ assert.equal(require('../travel.js').trackPosition(index),'870');
+ assert.ok(reads<=10);
+});
