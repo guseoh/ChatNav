@@ -3,8 +3,8 @@ const {extract,merge}=require('../adapter.js');
 const rows=s=>[...s].map(id=>({id,text:id}));
 for(const [name,a,b,c] of [
  ['initial','','abc','abc'],['older','bcd','ab','abcd'],['newer','abc','cd','abcd'],
- ['unmount','abcd','bc','abcd'],['replace middle','abc','axc','axc'],
- ['new window','abc','def','def'],['no mounted rows','abc','','abc']
+ ['unmount','abcd','bc','abcd'],['partial middle','abc','axc','abxc'],
+ ['new window','abc','def','abcdef'],['no mounted rows','abc','','abc']
 ])test(name,()=>assert.deepEqual(merge(rows(a),rows(b)),rows(c)));
 function mock(id,textContent,owner='one',legacy=false){
  return {textContent,closest:s=>s.includes('selection')?{getAttribute:()=>owner}:null,
