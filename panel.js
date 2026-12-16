@@ -14,10 +14,10 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    scan,
    onStart:()=>clearTimeout(timer),
    report:message=>{status.textContent=message},
-   beforeLand:()=>{if(mode!=='pin'||innerWidth<900)show('mini')},
+   beforeLand:()=>{if(mode==='float')show('mini',false)},
    onLand:track
  });
- const {stop,travel,land}=nav;
+ const {stop,travel}=nav;
  const save=()=>chrome.storage.local.set({width,pinned:mode==='pin'});
  function fit(){
    host.style.setProperty('--w',width+'px');
@@ -27,8 +27,8 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      layout=main;previous=main.style.marginRight;main.style.marginRight=width+'px';
    }
  }
- function show(next){
-   if(next==='mini')stop();clearTimeout(timer);mode=next;
+ function show(next,cancel=true){
+   if(cancel&&next==='mini')stop();clearTimeout(timer);mode=next;
    panel.hidden=mode==='mini';rail.hidden=!panel.hidden;
    host.classList.toggle('pinned',mode==='pin');
    pin.textContent=mode==='pin'?'고정 해제':'고정';
@@ -78,13 +78,16 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  back.onclick=undo;
  async function jump(id){
-   route();stop();if(!index.nodes.get(id)?.isConnected)scan();
-   historyStack.push(nav.container().scrollTop);
-   if(historyStack.length>20)historyStack.shift();
-   back.hidden=false;
-   if(index.nodes.get(id)?.isConnected){land(id);return true}
-   if(mode==='mini')show('float');
-   return travel(id);
+   route();stop();
+   if(job||!index.nodes.get(id)?.isConnected)scan();
+   const start=nav.container(index.nodes.get(id)).scrollTop;
+   const ok=await travel(id);
+   if(ok){
+     historyStack.push(start);
+     if(historyStack.length>20)historyStack.shift();
+     back.hidden=false;
+   }
+   return ok;
  }
  // A popup can outlive a route change. Never apply its selection to a new page.
  const pageToken = new Map();
@@ -105,7 +108,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(msg.type==='chatnav:jump'){
      const row=index.rows.find(x=>pageToken.get(x.id)===msg.key&&x.text===msg.text);
      if(!row){reply({ok:false});return}
-     jump(row.id).then(ok=>reply({ok,miss:!ok}),()=>reply({ok:false}));
+     jump(row.id).then(ok=>reply({ok,miss:!ok,canGoBack:!!historyStack.length}),()=>reply({ok:false}));
      return true;
    }else if(msg.type==='chatnav:back'){
      undo();
@@ -147,19 +150,21 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function scan(direction){clearTimeout(job);
    job=null;
    const fresh=ChatNavAdapter.extract(document,location.pathname.match(/\/c\/([^/]+)/)?.[1]);
-   const container=nav.container();
+   const container=nav.container(fresh[0]?.node);
    const dirty=index.update(fresh,container,direction);
-   if(dirty||direction||!index.offsets.size||fresh.some(r=>!index.offsets.has(r.id))){
+   if(fresh.length&&(dirty||direction||fresh.some(r=>!index.offsets.has(r.id)))){
    const origin=container===document.scrollingElement?0:container.getBoundingClientRect?.().top||0;
    for(const {id,node} of fresh){
-     index.offsets.set(id,container.scrollTop+node.getBoundingClientRect().top-origin-84);
+     const top=node.getBoundingClientRect().top;
+     if(top>=origin-200&&top<=innerHeight+200||!index.offsets.has(id))
+       index.offsets.set(id,container.scrollTop+top-Math.max(80,origin+16));
    }
    }
    if(dirty)persist();
    if(index.rows.length&&!host.isConnected){document.body.append(host);fit()}
    if(dirty)draw();else track();
  }
- function schedule(){if(!job)job=setTimeout(scan,100)}
+ function schedule(){if(!job)job=setTimeout(scan,120)}
  function route(){
    if(index.path===location.pathname)return;
    stop();clearTimeout(cacheTimer);pageToken.clear();historyStack.length=0;back.hidden=true;
@@ -167,7 +172,9 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  const observer=new MutationObserver(changes=>{
    route();
+   if(job)return;
    for(const c of changes){
+     if(c.target.closest?.('[data-message-author-role="assistant"]'))continue;
      if(c.target.parentElement?.closest(ChatNavAdapter.user)||c.target.matches?.(ChatNavAdapter.user)){schedule();return}
      for(const n of [...c.addedNodes,...c.removedNodes])if(n.nodeType===1&&n!==host&&(n.matches(ChatNavAdapter.user)||n.querySelector(ChatNavAdapter.user))){schedule();return}
    }

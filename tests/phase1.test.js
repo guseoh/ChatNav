@@ -18,15 +18,15 @@ test('remount changes references without changing question list',()=>{
  assert.equal(index.rows.length+index.nodes.size,0);
  assert.equal(trackPosition(index),undefined);
 });
-test('direct navigation calls UI hooks around landing',()=>{
+test('direct navigation calls UI hooks around landing',async()=>{
  const index=new QuestionIndex('/c/A'),events=[];
  const item=row(1,380);
- item.node.scrollIntoView=o=>events.push(o.behavior);
- item.node.parentElement={scrollHeight:400,clientHeight:100,getBoundingClientRect:()=>({top:0}),scrollBy:o=>events.push(o.top)};
+ item.node.isConnected=true;let top=380;item.node.getBoundingClientRect=()=>({top});
+ item.node.parentElement={isConnected:true,scrollTop:0,scrollHeight:400,clientHeight:100,getBoundingClientRect:()=>({top:0}),scrollBy:o=>{events.push(o.top);top-=o.top}};
  index.update([item],{scrollTop:0});
- const nav=createNavigator(index,{beforeLand:()=>events.push('before'),onLand:()=>events.push('after')});
+ const nav=createNavigator(index,{onStart(){},beforeLand:()=>events.push('before'),onLand:()=>events.push('after')});
  const original=global.getComputedStyle;
- try{global.getComputedStyle=()=>({overflowY:'auto'});nav.land(1)}
+ try{global.getComputedStyle=()=>({overflowY:'auto'});global.location={pathname:index.path};assert.ok(await nav.travel(1))}
  finally{global.getComputedStyle=original}
  assert.deepEqual(events,['before',300,'after']);
 });

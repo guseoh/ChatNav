@@ -5,23 +5,25 @@ const scanButton=document.querySelector('footer button');
 let tabId, snapshot, serial=0;
 async function select(type,item){
   const request=++serial;
+  if(type==='jump')statusLine.textContent='위치 확인 중…';
   try{
     const result=await chrome.tabs.sendMessage(tabId,{
       type:'chatnav:'+type,path:snapshot.path,key:item?.key,text:item?.text
     });
     if(request!==serial)return;
     if(result?.miss){
-      document.querySelector('#back').hidden=false;
+      document.querySelector('#back').hidden=!result.canGoBack;
       statusLine.textContent='위치 미확인 · 전체 탐색 필요';
       return;
     }
     if(result?.ok){
       if(type==='jump'){
-        for(const row of snapshot.items)row.current=row.key===item.key;
-        for(const button of list.children){
-          if(button.key===item.key)button.setAttribute('aria-current','true');
-          else button.removeAttribute?.('aria-current');
-        }
+        const previous=list.querySelector('[aria-current]');
+        previous?.removeAttribute('aria-current');
+        item.button?.setAttribute('aria-current','true');
+        if(snapshot.current)snapshot.current.current=false;
+        snapshot.current=item;
+        item.current=true;
         document.querySelector('#back').hidden=false;
         statusLine.textContent='이동 완료';
       }else if(type==='scan'){
@@ -64,7 +66,8 @@ function render(){
       mark.textContent=item.text.slice(start,start+term.length);
       label.append(item.text.slice(0,start),mark,item.text.slice(start+term.length));
     }else label.textContent=item.text;
-    row.key=item.key;row.title=item.text;
+    if(item.current)snapshot.current=item;
+    item.button=row;row.key=item.key;row.title=item.text;
     if(item.current)row.setAttribute('aria-current','true');
     row.append(number,label);
     row.onclick=()=>select('jump',item);
