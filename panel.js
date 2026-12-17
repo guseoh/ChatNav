@@ -22,6 +22,7 @@ aside{display:flex;flex-direction:column;background:var(--panel);width:min(var(-
 #list button{display:flex;align-items:baseline;text-align:left;width:100%;gap:9px;padding:5px 8px;line-height:1.5;border-radius:6px}
 #list span{flex-shrink:0;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;min-width:16px}
 #list em{min-width:0;font-style:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#list .item{content-visibility:auto;contain-intrinsic-size:auto 30px}
 #list .on,#list .on:hover{background:var(--hl);box-shadow:inset 3px 0 var(--bar);border-radius:0 6px 6px 0}
 #list .on span{color:var(--bar);font-weight:600}
 mark{background:var(--mark);color:inherit;border-radius:2px}
@@ -90,7 +91,7 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const pinned=mode==='pin';
    pin.title=pin.ariaLabel=pinned?'고정 해제':'패널 고정';pin.ariaPressed=String(pinned);
    fit();track();
-   const hit=list.querySelector('.on');
+   const hit=items.get(marked);
    if(hit)list.scrollTop=hit.offsetTop-list.offsetTop-list.clientHeight/2;
  }
  let marked;
@@ -262,25 +263,48 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const next=pos<0?(delta>0?0:index.rows.length-1):Math.max(0,Math.min(index.rows.length-1,pos+delta));
    if(next!==pos)jump(index.rows[next].id);
  }
+ // Row elements are built once per row and reused: a search only hides and re-highlights them,
+ // and a list change rebuilds just the rows whose text or position changed.
+ let rowEls=new Map(),builtFor=null;
+ function makeRow(id,text,i){
+   const button=()=>{const b=document.createElement('button');b.dataset.index=i;b.setAttribute('aria-label',text);b.onclick=e=>{if(e.detail)b.blur();jump(id)};return b};
+   const railBtn=button(),item=button(),n=document.createElement('span'),em=document.createElement('em');
+   item.title=text;item.className='item';
+   n.textContent=String(i+1).padStart(2,'0');em.textContent=text;
+   item.append(n,em);
+   return {rail:railBtn,item,em,text,lower:text.toLowerCase(),i,term:''};
+ }
+ function build(){
+   for(const b of controls.get(marked)||[])b.classList.remove('on');
+   const next=new Map(),railKids=[],listKids=[];
+   index.rows.forEach(({id,text},i)=>{
+     let r=rowEls.get(id);
+     if(!r||r.text!==text||r.i!==i)r=makeRow(id,text,i);
+     next.set(id,r);railKids.push(r.rail);listKids.push(r.item);
+   });
+   rowEls=next;builtFor=index.rows;
+   controls.clear();
+   for(const [id,r] of rowEls)controls.set(id,[r.rail,r.item]);
+   rail.replaceChildren(...railKids);list.replaceChildren(...listKids);
+ }
  function draw(){
    const scroll=list.scrollTop,miniScroll=rail.scrollTop;
-   marked=undefined;controls.clear();items.clear();list.replaceChildren();rail.replaceChildren();
+   if(builtFor!==index.rows)build();
+   marked=undefined;items.clear();
+   for(const el of [...list.querySelectorAll('.retry')])el.remove();
    const term=search.value.trim().toLowerCase();
-   index.rows.forEach(({id,text},i)=>{
-     const pair=[];controls.set(id,pair);
-     const button=()=>{const b=document.createElement('button');pair.push(b);b.dataset.index=i;b.setAttribute('aria-label',text);b.onclick=e=>{if(e.detail)b.blur();jump(id)};return b};
-     rail.append(button());
-     if(!text.toLowerCase().includes(term))return;
-     const b=button(),n=document.createElement('span'),e=document.createElement('em');
-     b.title=text;b.className='item';items.set(id,b);
-     n.textContent=String(i+1).padStart(2,'0');if(term){
-       const at=text.toLowerCase().indexOf(term),mark=document.createElement('mark');
-       mark.textContent=text.slice(at,at+term.length);
-       e.append(text.slice(0,at),mark,text.slice(at+term.length));
-     }else e.textContent=text;
-     
-     b.append(n,e);list.append(b);
-   });
+   for(const [id,r] of rowEls){
+     const at=term?r.lower.indexOf(term):0;
+     r.item.style.display=at<0?'none':'';
+     if(at<0)continue;
+     items.set(id,r.item);
+     if(r.term===term)continue;
+     r.term=term;
+     if(!term){r.em.textContent=r.text;continue}
+     const mark=document.createElement('mark');
+     mark.textContent=r.text.slice(at,at+term.length);
+     r.em.replaceChildren(r.text.slice(0,at),mark,r.text.slice(at+term.length));
+   }
    list.scrollTop=scroll;rail.scrollTop=miniScroll;
    status.textContent=items.size?idleStatus():'일치하는 질문이 없습니다.';
    decorate();
@@ -352,10 +376,12 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  $('#nextBtn').onclick=()=>step(1);
  pin.onclick=()=>{show(mode==='pin'?'float':'pin');save()};
  $('#closeBtn').onclick=()=>{show('mini');save()};
- search.oninput=draw;
+ // Coalesce keystrokes that queue up behind a redraw into a single redraw.
+ let searchTimer=0;
+ search.oninput=()=>{if(searchTimer)return;searchTimer=setTimeout(()=>{searchTimer=0;draw()},0)};
  shadow.onkeydown=e=>{
    if(e.isComposing)return;
-   if(e.key==='Enter'&&shadow.activeElement===search)list.querySelector('.item')?.click();
+   if(e.key==='Enter'&&shadow.activeElement===search){if(searchTimer){clearTimeout(searchTimer);searchTimer=0;draw()}items.values().next().value?.click()}
    if(e.key==='Escape'){e.stopPropagation();if(search.value){search.value='';draw()}else{show('mini');save()}}};
  const grip=$('#grip');
  grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);

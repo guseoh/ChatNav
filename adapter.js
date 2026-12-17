@@ -66,24 +66,43 @@ const ChatNavAdapter = (() => {
     }
     return rows;
   }
+  // The session token is reused for a few minutes (kept in memory only), and calls for the same
+  // conversation that overlap share one request instead of downloading the JSON again.
+  let session = {token: null, at: 0};
+  const inflight = new Map();
+  async function accessToken(force) {
+    if (!force && session.token && Date.now() - session.at < 5 * 60e3) return session.token;
+    const res = await fetch('/api/auth/session', {credentials: 'include'});
+    const token = res.ok ? (await res.json())?.accessToken || null : null;
+    session = {token, at: Date.now()};
+    return token;
+  }
   async function fetchConversation(cid) {
     if (!cid || typeof fetch !== 'function') return null;
-    try {
-      const sessRes = await fetch('/api/auth/session', {credentials: 'include'});
-      const token = sessRes.ok ? (await sessRes.json())?.accessToken : null;
-      const headers = token ? {Authorization: 'Bearer ' + token} : {};
-      const res = await fetch('/backend-api/conversation/' + encodeURIComponent(cid), {
-        credentials: 'include',
-        headers
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      const rows = parseConversation(data);
-      return rows.length ? rows : null;
-    } catch {
-      return null;
-    }
+    if (inflight.has(cid)) return inflight.get(cid);
+    const job = (async () => {
+      try {
+        const get = token => fetch('/backend-api/conversation/' + encodeURIComponent(cid), {
+          credentials: 'include',
+          headers: token ? {Authorization: 'Bearer ' + token} : {}
+        });
+        let token = await accessToken(false);
+        let res = await get(token);
+        // A reused token may have expired: refresh it once.
+        if ((res.status === 401 || res.status === 403) && token) res = await get(await accessToken(true));
+        if (!res.ok) return null;
+        const rows = parseConversation(await res.json());
+        return rows.length ? rows : null;
+      } catch {
+        return null;
+      } finally {
+        inflight.delete(cid);
+      }
+    })();
+    inflight.set(cid, job);
+    return job;
   }
+
   // A DOM snapshot is partial. Only a conversation switch resets the index.
   function merge(old, fresh, direction=1) {
     if (!fresh.length) return old;
