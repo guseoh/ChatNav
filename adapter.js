@@ -13,7 +13,10 @@ const ChatNavAdapter = (() => {
       const id = turn.getAttribute('data-turn-key') || turn.getAttribute('data-turn-id') ||
         author.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || turn.getAttribute('data-testid') || bubble;
       const content = bubble.querySelector('.whitespace-pre-wrap') || bubble;
-      const text = content.textContent.replace(/\s+/g,' ').trim() || (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
+      const rawText = content.textContent.replace(/\s+/g,' ').trim();
+      if (!rawText && node.matches?.('[data-turn="user"]') &&
+        !node.querySelector('[data-message-author-role="user"],[data-user-message-bubble],img')) continue;
+      const text = rawText || (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
       const seq=turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/);
       items.set(id,{id,text,node:bubble,order:seq?Number(seq[1]):undefined});
     }
