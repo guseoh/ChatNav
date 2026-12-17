@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatNav",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "ChatGPT에서 내가 보낸 질문을 찾아 이동합니다.",
   "permissions": [
     "storage"
