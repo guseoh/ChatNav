@@ -10,7 +10,10 @@ const ChatNavAdapter = (() => {
       if (owner && cid && owner !== cid) continue;
       const author=node.querySelector('[data-message-author-role="user"]')||node;
       const bubble=author.querySelector('[data-user-message-bubble]')||author;
-      const id = author.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') ||
+      const msgNode=author.getAttribute('data-message-id')?author:
+        bubble.getAttribute('data-message-id')?bubble:
+        turn.querySelector?.('[data-message-id]');
+      const id = msgNode?.getAttribute('data-message-id') ||
         turn.getAttribute('data-turn-key') || turn.getAttribute('data-turn-id') || turn.getAttribute('data-testid') || bubble;
       const content = bubble.querySelector('.whitespace-pre-wrap') || bubble;
       const rawText = content.textContent.replace(/\s+/g,' ').trim();

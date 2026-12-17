@@ -159,3 +159,39 @@ test('directional seek finds unmounted known row without saved offset',async()=>
   assert.equal(await nav.travel('q0'),true);
   assert.equal(index.nodes.get('q0').getBoundingClientRect().top,80);
 });
+
+test('container picks largest scrollable ancestor, skipping 1px subpixel wrappers',()=>{
+  const thread={isConnected:true,scrollTop:0,clientHeight:800,scrollHeight:12000,parentElement:null};
+  const subpixelWrap={isConnected:true,scrollTop:0,clientHeight:100,scrollHeight:101,parentElement:thread};
+  const node={isConnected:true,parentElement:subpixelWrap};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  global.document={querySelector:()=>null,scrollingElement:null};
+  const index=new QuestionIndex('/c/a');
+  index.nodes.set('q1',node);
+  const nav=createNavigator(index,{scan(){},onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(nav.container(node),thread);
+});
+
+test('travel falls back to native scrollIntoView when scrollBy fails to move target',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  let top=2400;
+  const sc={
+    scrollTop:0,isConnected:true,clientHeight:600,scrollHeight:5000,
+    getBoundingClientRect:()=>({top:0,bottom:600}),
+    scrollTo({top:t}){this.scrollTop=t},
+    scrollBy(){}
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  let usedNative=false;
+  const node={
+    isConnected:true,parentElement:sc,
+    getBoundingClientRect:()=>({top,bottom:top+40}),
+    scrollIntoView(){usedNative=true;top=80}
+  };
+  const index=new QuestionIndex('/c/a');
+  index.nodes.set('q1',node);
+  const nav=createNavigator(index,{scan(){},onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(await nav.travel('q1'),true);
+  assert.equal(usedNative,true);
+});

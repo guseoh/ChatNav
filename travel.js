@@ -53,29 +53,51 @@ const ChatNavTravel=(()=>{
  function createNavigator(index, {scan, onStart, report, beforeLand, onLand, loadAll}) {
    let generation=0,busy=false;
    function stop(){generation++;busy=false}
+   function scrollRange(el){
+     if(!el||!Number.isFinite(el.scrollHeight)||!Number.isFinite(el.clientHeight))return 0;
+     return el.scrollHeight-el.clientHeight;
+   }
    function isScrollable(el){
-     return !!el&&el.scrollHeight>el.clientHeight&&/auto|scroll|overlay/.test(getComputedStyle(el).overflowY||'');
+     return scrollRange(el)>0&&/auto|scroll|overlay/.test(getComputedStyle(el).overflowY||'');
    }
    function findConnectedNode(){
      for(const n of index.nodes.values())if(n?.isConnected)return n;
      return null;
    }
+   function pickBestScrollable(list){
+     let best=null,bestRange=0;
+     for(const el of list){
+       if(!isScrollable(el))continue;
+       const r=scrollRange(el);
+       if(r>bestRange){best=el;bestRange=r}
+     }
+     return best;
+   }
    function container(target){
      const seed=target?.isConnected?target:findConnectedNode();
+     const ancestors=[];
      let p=seed?.parentElement;
      while(p){
-       if(isScrollable(p))return p;
+       if(isScrollable(p))ancestors.push(p);
        p=p.parentElement;
+     }
+     if(ancestors.length){
+       // Prefer the ancestor with the largest scrollable range, avoiding 1px subpixel wrappers.
+       const best=pickBestScrollable(ancestors);
+       if(best)return best;
      }
      if(index.scroller?.isConnected&&isScrollable(index.scroller))return index.scroller;
      const legacy=document.querySelector?.('.thread-scroll-container');
      if(legacy)return legacy;
      const main=document.querySelector?.('main');
      if(main){
-       if(isScrollable(main))return main;
+       const candidates=[];
+       if(isScrollable(main))candidates.push(main);
        if(main.querySelectorAll){
-         for(const el of main.querySelectorAll('*'))if(isScrollable(el))return el;
+         for(const el of main.querySelectorAll('*'))if(isScrollable(el))candidates.push(el);
        }
+       const best=pickBestScrollable(candidates);
+       if(best)return best;
      }
      return document.scrollingElement||document.documentElement;
    }
@@ -110,7 +132,6 @@ const ChatNavTravel=(()=>{
      if(targetIdx<0)return false;
      const max=Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0));
      if(max<=0)return false;
-     // Jump near estimated proportion first if far away
      let dir=directionTo(targetIdx);
      if(!dir&&index.rows.length>1){
        const est=Math.round((max*targetIdx)/(index.rows.length-1));
@@ -161,24 +182,24 @@ const ChatNavTravel=(()=>{
      busy=true;onStart();
      const mounted=index.nodes.get(id);
      const anchorNode=id!=null&&!mounted?.isConnected?anchorFor(id):null;
-     const el=container(anchorNode||mounted),reverse=getComputedStyle(el).flexDirection==='column-reverse';
+     let el=container(anchorNode||mounted);
+     let reverse=getComputedStyle(el).flexDirection==='column-reverse';
      if(id!=null){
        const start=el.scrollTop;
        const valid=()=>token===generation&&index.path===location.pathname&&el.isConnected;
        const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-       let ok=false;
+       let ok=false,reason='unknown';
        try{
          if(!index.nodes.get(id)?.isConnected){
            const hint=anchorNode?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):index.offsets.get(id);
            if(Number.isFinite(hint)){
              const dir=hint<start?-1:1;
              el.scrollTo({top:hint,behavior:'instant'});
-             // Observe remounts via the panel observer, avoiding repeated full scans.
              const delays=typeof MutationObserver==='undefined'?[60,220]:[70,120,150,150,200,220];
              let realigned=false;
              for(const delay of delays){
                await wait(delay);
-               if(!valid())return false;
+               if(!valid()){reason='cancelled';return false}
                if(!index.nodes.get(id)?.isConnected&&!realigned&&anchorNode?.isConnected){
                  const drift=anchorNode.getBoundingClientRect().top-topEdge(el);
                  if(Math.abs(drift)>200){
@@ -192,22 +213,35 @@ const ChatNavTravel=(()=>{
            }
            if(valid()&&!index.nodes.get(id)?.isConnected){
              const found=await seekToRow(id,el,reverse,valid,wait);
-             if(!found)return false;
+             if(!found){reason='not-mounted';return false}
            }
          }
-         if(!valid()||!index.nodes.get(id)?.isConnected)return false;
+         const initialTarget=index.nodes.get(id);
+         if(!valid()||!initialTarget?.isConnected){reason='not-connected';return false}
+         // Re-bind to the target's actual scroll parent in case initial container was a fallback.
+         const resolved=container(initialTarget);
+         if(resolved&&resolved.isConnected&&resolved!==el){
+           el=resolved;
+           reverse=getComputedStyle(el).flexDirection==='column-reverse';
+         }
          beforeLand();
          const waits=[48,90,120,150,180,200];
          for(let attempt=0;attempt<waits.length;attempt++){
            const target=index.nodes.get(id);
-           if(!target?.isConnected||container(target)!==el)return false;
-           const beforeTop=el.scrollTop;
+           if(!target?.isConnected){reason='unmounted-mid-land';return false}
+           const beforeRectTop=target.getBoundingClientRect().top;
            align(el,target);
+           // If scrollBy did not move an off-screen target, fall back to native scrollIntoView.
+           if(attempt===1&&Math.abs(target.getBoundingClientRect().top-beforeRectTop)<1&&
+             Math.abs(beforeRectTop-topEdge(el))>24&&typeof target.scrollIntoView==='function'){
+             target.scrollIntoView({behavior:'instant',block:'start'});
+             align(el,target);
+           }
            await wait(waits[attempt]);
-           if(!valid())return false;
+           if(!valid()){reason='cancelled';return false}
            if(!target.isConnected)scan();
            const live=index.nodes.get(id);
-           if(!live?.isConnected||container(live)!==el)return false;
+           if(!live?.isConnected){reason='unmounted-after-wait';return false}
            const rect=live.getBoundingClientRect();
            const edge=topEdge(el);
            const bottom=Math.min(globalThis.innerHeight||Infinity,el.getBoundingClientRect?.().bottom??Infinity);
@@ -217,19 +251,20 @@ const ChatNavTravel=(()=>{
            const aligned=Math.abs(rect.top-edge)<=12;
            const clampedOk=(atStart&&rect.top>=0&&rect.bottom>edge&&rect.top<bottom-12)||
              (atEnd&&rect.top>=edge-3&&rect.top<bottom-12);
-           const moved=Math.abs(el.scrollTop-beforeTop)>=1;
-           const lastChance=attempt===waits.length-1&&moved&&rect.top>=edge-3&&rect.top<bottom-48;
-           if(aligned||clampedOk||lastChance){
+           const visibleFallback=attempt===waits.length-1&&rect.top>=0&&rect.top<bottom-24;
+           if(aligned||clampedOk||visibleFallback){
              ok=true;
              index.offsets.set(id,el.scrollTop);
              onLand(id);
              return true;
            }
+           reason='off-target(top='+Math.round(rect.top)+',edge='+Math.round(edge)+',bottom='+Math.round(bottom)+')';
          }
          return false;
        }finally{
          if(valid()&&!ok){
            if(el.scrollTop!==start)el.scrollTo({top:start,behavior:'instant'});
+           if(typeof console!=='undefined'&&console.debug)console.debug('[ChatNav] jump failed:',reason,{id,scrollTop:el.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight});
            report('질문 위치를 확인하지 못했습니다. 전체 탐색으로 위치를 갱신해 주세요.');
          }
          if(token===generation)busy=false;
