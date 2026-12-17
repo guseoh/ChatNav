@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {extract,QuestionIndex}=require('../adapter');
+const {extract,parseConversation,QuestionIndex}=require('../adapter');
 const {trackPosition,createNavigator}=require('../travel');
 
 test('empty virtualized data-turn="user" wrapper is skipped instead of overwriting text',()=>{
@@ -23,14 +23,34 @@ test('empty virtualized data-turn="user" wrapper is skipped instead of overwriti
   assert.deepEqual(rows.map(r=>[r.id,r.text]),[['u2','실제 질문']]);
 });
 
-test('trackPosition ignores detached nodes',()=>{
+test('parseConversation extracts only active-branch user questions in order',()=>{
+  const payload={
+    current_node:'a2',
+    mapping:{
+      root:{id:'root',parent:null,message:null},
+      u1:{id:'u1',parent:'root',message:{id:'m1',author:{role:'user'},content:{parts:['첫 번째 질문']}}},
+      a1:{id:'a1',parent:'u1',message:{id:'m2',author:{role:'assistant'},content:{parts:['답변 1']}}},
+      abandoned:{id:'abandoned',parent:'a1',message:{id:'m-old',author:{role:'user'},content:{parts:['버려진 분기']}}},
+      u2:{id:'u2',parent:'a1',message:{id:'m3',author:{role:'user'},content:{parts:[{content_type:'image_asset_pointer'}]}}},
+      a2:{id:'a2',parent:'u2',message:{id:'m4',author:{role:'assistant'},content:{parts:['답변 2']}}}
+    }
+  };
+  assert.deepEqual(parseConversation(payload),[
+    {id:'m1',text:'첫 번째 질문',order:undefined},
+    {id:'m3',text:'이미지 첨부',order:undefined}
+  ]);
+});
+
+test('trackPosition ignores detached nodes and highlights last question at scroll bottom',()=>{
   const index=new QuestionIndex('/c/a');
   index.mounted=[
     ['q1',{isConnected:false,getBoundingClientRect:()=>({top:0})}],
     ['q2',{isConnected:true,getBoundingClientRect:()=>({top:40})}],
-    ['q3',{isConnected:true,getBoundingClientRect:()=>({top:400})}]
+    ['q3',{isConnected:true,getBoundingClientRect:()=>({top:420})}]
   ];
   assert.equal(trackPosition(index),'q2');
+  index.scroller={isConnected:true,scrollTop:1000,scrollHeight:1600,clientHeight:600,getBoundingClientRect:()=>({top:0,bottom:600})};
+  assert.equal(trackPosition(index),'q3');
 });
 
 test('container falls back to index.scroller or scrollable main descendant when nodes are detached',()=>{
@@ -54,14 +74,88 @@ test('travel lands on last question clamped at bottom of scroll container',async
     scrollBy({top}){this.scrollTop=Math.max(0,Math.min(600,this.scrollTop+top))}
   };
   global.document={querySelector:()=>sc,scrollingElement:sc};
-  // Last question sits at content y=1170 -> at max scrollTop=600, rect.top=570 (within bottom-12 = 588)
   const node={isConnected:true,parentElement:sc,getBoundingClientRect:()=>({top:1170-sc.scrollTop,bottom:1200-sc.scrollTop})};
   const index=new QuestionIndex('/c/a');
   index.nodes.set('last',node);
-  let landed=false;
-  const nav=createNavigator(index,{scan(){},onStart(){},report(){},beforeLand(){},onLand(){landed=true}});
+  let landedId=null;
+  const nav=createNavigator(index,{scan(){},onStart(){},report(){},beforeLand(){},onLand(id){landedId=id}});
   const ok=await nav.travel('last');
   assert.equal(ok,true);
-  assert.equal(landed,true);
+  assert.equal(landedId,'last');
   assert.equal(sc.scrollTop,600);
+});
+
+test('travel keeps aligning across multiple layout shifts instead of stopping off-target',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  let shifts=0;
+  const sc={
+    scrollTop:0,isConnected:true,clientHeight:600,scrollHeight:5000,
+    getBoundingClientRect:()=>({top:0,bottom:600}),
+    scrollTo({top}){this.scrollTop=top},
+    scrollBy({top}){
+      this.scrollTop+=top;
+      if(++shifts<=2)this.scrollTop-=240;
+    }
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  const node={isConnected:true,parentElement:sc,getBoundingClientRect:()=>({top:2000-sc.scrollTop,bottom:2040-sc.scrollTop})};
+  const index=new QuestionIndex('/c/a');
+  index.nodes.set('q',node);
+  const nav=createNavigator(index,{scan(){},onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(await nav.travel('q'),true);
+  assert.equal(shifts,3);
+  assert.equal(node.getBoundingClientRect().top,80);
+});
+
+test('travel(null) uses loadAll without scrolling when API succeeds',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  let scrolled=0;
+  const sc={
+    scrollTop:500,isConnected:true,clientHeight:600,scrollHeight:5000,
+    getBoundingClientRect:()=>({top:0,bottom:600}),
+    scrollTo(){scrolled++},scrollBy(){scrolled++}
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  const index=new QuestionIndex('/c/a');
+  const nav=createNavigator(index,{
+    scan(){},onStart(){},report(){},beforeLand(){},onLand(){},
+    async loadAll(){index.rows=[{id:'m1',text:'Q1'},{id:'m2',text:'Q2'}];return index.rows}
+  });
+  await nav.travel(null);
+  assert.equal(scrolled,0);
+  assert.equal(index.rows.length,2);
+});
+
+test('directional seek finds unmounted known row without saved offset',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  const sc={
+    scrollTop:3000,isConnected:true,clientHeight:600,scrollHeight:4000,
+    getBoundingClientRect:()=>({top:0,bottom:600}),
+    scrollTo({top}){this.scrollTop=Math.max(0,Math.min(3400,top))},
+    scrollBy({top}){this.scrollTop=Math.max(0,Math.min(3400,this.scrollTop+top))}
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  const index=new QuestionIndex('/c/a');
+  const positions=[200,1200,2200,3200];
+  const makeNode=i=>({isConnected:true,parentElement:sc,getBoundingClientRect:()=>({top:positions[i]-sc.scrollTop,bottom:positions[i]+40-sc.scrollTop})});
+  index.rows=positions.map((_,i)=>({id:'q'+i,text:'Q'+i}));
+  const refresh=()=>{
+    index.nodes.clear();
+    index.mounted=[];
+    positions.forEach((pos,i)=>{
+      const top=pos-sc.scrollTop;
+      if(top>=-100&&top<=700){
+        const n=makeNode(i);
+        index.nodes.set('q'+i,n);
+        index.mounted.push(['q'+i,n]);
+      }
+    });
+  };
+  refresh();
+  const nav=createNavigator(index,{scan:refresh,onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(await nav.travel('q0'),true);
+  assert.equal(index.nodes.get('q0').getBoundingClientRect().top,80);
 });

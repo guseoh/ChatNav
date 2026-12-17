@@ -5,17 +5,33 @@
 *{box-sizing:border-box}:host{all:initial;color-scheme:dark;--bg:#151515;--panel:#1e1e1e;--edge:#343434;--ink:#eeeeee;--muted:#aaaaaa;--accent:#fafafa;--active:#383838;--w:284px;color:var(--ink);margin:0;font:15px/1.8 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
 button,input,select{font:inherit;color:inherit;background:transparent;border:0;border-radius:7px;padding:6px 10px;cursor:pointer}button:hover,select:hover{background:var(--edge)}.row{display:flex;align-items:center;gap:6px}span{color:var(--muted);font-size:12px}input{min-width:0;cursor:text}
 aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{background:var(--panel);width:min(var(--w),94vw);border:1px solid var(--edge);border-radius:15px;padding:10px;box-shadow:0 12px 50px #0003;font-size:13px}nav button{display:block;width:40px;height:16px;padding:0 6px}nav button:after{content:'';display:block;margin-left:auto;height:2px;border-radius:4px;background:var(--muted);width:13px}nav button.on:after{width:26px;background:var(--accent);height:3px}.row b{margin-right:auto;font-size:15px;padding-left:8px}#query{width:100%;background:var(--bg);margin:10px 0}#list{max-height:50vh;overflow:auto;scrollbar-width:thin}#list button{display:flex;text-align:left;width:100%;gap:9px;padding:5px 8px;line-height:1.6}em{font-style:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#list .on{background:var(--active);color:var(--accent);box-shadow:inset 2px 0 var(--accent)}.on span{color:inherit}:host(.pinned) aside{top:60px;bottom:0;right:0;transform:none;border-radius:0;box-shadow:none}:host(.pinned) #list{max-height:calc(100dvh - 185px)}@media(min-width:900px){:host(.pinned) main{margin-right:var(--w)}:host(.pinned) #grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:ew-resize}}@media(max-width:550px){header{gap:0}header button,select{padding:5px}nav{right:1px}article{width:82%}}
-[hidden]{display:none!important}aside,nav{z-index:2147483600}nav{max-height:78vh;overflow:auto;scrollbar-width:none}nav button:after{box-shadow:0 0 1px #111}nav button.on:after{outline:1px solid #777}.row{display:flex;align-items:center}.foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px}#status{display:block;padding:3px 8px;font-size:11px;min-width:0}#scanBtn{font-size:11px;padding:3px 7px;color:var(--ink);white-space:nowrap;flex-shrink:0}#list button{align-items:baseline}#list em{min-width:0}#list span{flex-shrink:0}#grip{touch-action:none}aside{max-height:95dvh;overflow:auto}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="row"><b>내 질문 <span id="count"></span></b><button id="back" hidden title="이전 위치로 돌아가기">↩</button><button id="pin">고정</button><button id="closeBtn" aria-label="닫기">✕</button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><button id="scanBtn" title="대화를 자동 스크롤하며 질문을 찾습니다">전체 탐색</button></div></aside>
+[hidden]{display:none!important}aside,nav{z-index:2147483600}nav{max-height:78vh;overflow:auto;scrollbar-width:none}nav button:after{box-shadow:0 0 1px #111}nav button.on:after{outline:1px solid #777}.row{display:flex;align-items:center}.foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px}#status{display:block;padding:3px 8px;font-size:11px;min-width:0}#scanBtn{font-size:11px;padding:3px 7px;color:var(--ink);white-space:nowrap;flex-shrink:0}#list button{align-items:baseline}#list em{min-width:0}#list span{flex-shrink:0}#grip{touch-action:none}aside{max-height:95dvh;overflow:auto}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="row"><b>내 질문 <span id="count"></span></b><button id="back" hidden title="이전 위치로 돌아가기">↩</button><button id="pin">고정</button><button id="closeBtn" aria-label="닫기">✕</button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><button id="scanBtn" title="전체 질문 목록을 다시 불러옵니다">전체 탐색</button></div></aside>
 `;
  const $=s=>shadow.querySelector(s), panel=$('aside'), rail=$('nav'), list=$('#list'), search=$('#query'), pin=$('#pin'), status=$('#status'), scanBtn=$('#scanBtn');
- let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous;
+ let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous,lockedActive;
  const index=new ChatNavAdapter.QuestionIndex(location.pathname);
+ const cidOf=()=>location.pathname.match(/\/c\/([^/]+)/)?.[1];
+ async function loadAllFromApi(){
+   const cid=cidOf();
+   if(!cid||typeof ChatNavAdapter.fetchConversation!=='function')return null;
+   const targetPath=index.path;
+   const fetched=await ChatNavAdapter.fetchConversation(cid);
+   if(!fetched?.length||index.path!==targetPath)return null;
+   const orderMap=new Map(index.rows.map(r=>[r.id,r.order]));
+   const merged=fetched.map(r=>({...r,order:orderMap.get(r.id)}));
+   index.rows=ChatNavAdapter.merge(merged,index.rows);
+   if(!host.isConnected){document.body.append(host);fit()}
+   persist();
+   draw();
+   return fetched;
+ }
  const nav=ChatNavTravel.createNavigator(index,{
    scan,
-   onStart:()=>clearTimeout(timer),
+   loadAll:loadAllFromApi,
+   onStart:()=>{clearTimeout(timer);lockedActive=undefined},
    report:message=>{status.textContent=message},
    beforeLand:()=>{},
-   onLand:()=>{if(mode==='float')show('mini',false);track()}
+   onLand:id=>{if(id!=null)lockedActive=id;if(mode==='float')show('mini',false);track()}
  });
  const {stop,travel}=nav;
  const save=()=>chrome.storage.local.set({width,pinned:mode==='pin'});
@@ -39,7 +55,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  let marked;
  const controls=new Map();
  function track(){
-   index.active=ChatNavTravel.trackPosition(index);
+   index.active=lockedActive!==undefined?lockedActive:ChatNavTravel.trackPosition(index);
    if(marked===index.active)return;
    for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
    marked=index.active;
@@ -68,11 +84,12 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      draw();
    }
    if(index.rows.length)persist();
+   loadAllFromApi();
  }
  function undo(){
    const point=historyStack.pop();
    if(!Number.isFinite(point))return;
-   stop();back.hidden=!historyStack.length;
+   stop();lockedActive=undefined;back.hidden=!historyStack.length;
    nav.container().scrollTo({top:point,behavior:'instant'});
    schedule();
  }
@@ -114,7 +131,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    }else if(msg.type==='chatnav:back'){
      undo();
    }else if(msg.type==='chatnav:clear'){
-     stop();epoch++;hydrating=false;clearTimeout(cacheTimer);cache('clear');
+     stop();lockedActive=undefined;epoch++;hydrating=false;clearTimeout(cacheTimer);cache('clear');
      index.reset(index.path);pageToken.clear();historyStack.length=0;back.hidden=true;scan();draw();
    }else if(msg.type==='chatnav:scan'){
      if(!host.isConnected)document.body.append(host);
@@ -123,7 +140,10 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    }else return;
    reply({ok:true});
  });
- window.addEventListener('wheel',e=>{if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}},{capture:true,passive:true});
+ window.addEventListener('wheel',e=>{
+   if(e.target!==host)lockedActive=undefined;
+   if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}
+ },{capture:true,passive:true});
  function draw(){
    const scroll=list.scrollTop,miniScroll=rail.scrollTop;
    marked=undefined;controls.clear();list.replaceChildren();rail.replaceChildren();
@@ -150,7 +170,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  function scan(direction){clearTimeout(job);
    job=null;
-   const fresh=ChatNavAdapter.extract(document,location.pathname.match(/\/c\/([^/]+)/)?.[1]);
+   const fresh=ChatNavAdapter.extract(document,cidOf());
    const container=nav.container(fresh[0]?.node);
    const dirty=index.update(fresh,container,direction);
    if(fresh.length){
@@ -168,7 +188,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function schedule(){if(!job)job=setTimeout(scan,120)}
  function route(){
    if(index.path===location.pathname)return;
-   stop();clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
+   stop();lockedActive=undefined;clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
    index.reset(location.pathname);restore();search.value='';host.remove();fit();draw();schedule();
  }
  const observer=new MutationObserver(changes=>{
@@ -185,6 +205,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  window.addEventListener('popstate',route);
  window.addEventListener('scroll',()=>{
    if(nav.busy)return;
+   lockedActive=undefined;
    if(!raf)raf=requestAnimationFrame(()=>{raf=0;track()});
    clearTimeout(scrollScan);
    scrollScan=setTimeout(()=>{if(!nav.busy)scan()},180);

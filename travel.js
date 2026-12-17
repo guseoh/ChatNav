@@ -29,6 +29,18 @@ const ChatNavTravel=(()=>{
    const raw=index.mounted || [...index.nodes];
    const nodes=raw.filter(([,n])=>n&&n.isConnected!==false);
    if(!nodes.length)return index.active;
+   const sc=index.scroller;
+   if(sc&&Number.isFinite(sc.scrollHeight)&&Number.isFinite(sc.clientHeight)&&sc.scrollHeight>sc.clientHeight+2){
+     const reverse=typeof getComputedStyle==='function'&&sc.isConnected&&getComputedStyle(sc).flexDirection==='column-reverse';
+     const max=Math.max(0,sc.scrollHeight-sc.clientHeight);
+     const atEnd=reverse?Math.abs(sc.scrollTop)<4:Math.abs(sc.scrollTop-max)<4;
+     if(atEnd){
+       const last=nodes[nodes.length-1];
+       const rect=last[1].getBoundingClientRect();
+       const bottom=Math.min(globalThis.innerHeight||Infinity,sc.getBoundingClientRect?.().bottom??Infinity);
+       if(rect.top>=0&&rect.top<bottom-12)return last[0];
+     }
+   }
    let lo=0,hi=nodes.length;
    while(lo<hi){
      const mid=(lo+hi)>>>1;
@@ -38,7 +50,7 @@ const ChatNavTravel=(()=>{
    return nodes[Math.max(0,lo-1)][0];
  }
 
- function createNavigator(index, {scan, onStart, report, beforeLand, onLand}) {
+ function createNavigator(index, {scan, onStart, report, beforeLand, onLand, loadAll}) {
    let generation=0,busy=false;
    function stop(){generation++;busy=false}
    function isScrollable(el){
@@ -71,11 +83,78 @@ const ChatNavTravel=(()=>{
    function anchorFor(id){
      if(typeof id!=='string'||!globalThis.CSS?.escape)return null;
      const key=CSS.escape(id);
-     const wrapper=document.querySelector('[data-turn-key="'+key+'"],[data-turn-id="'+key+'"],[data-message-id="'+key+'"]');
+     const wrapper=document.querySelector('[data-message-id="'+key+'"],[data-turn-key="'+key+'"],[data-turn-id="'+key+'"]');
      if(wrapper)return wrapper;
      const order=index.rows.find(row=>row.id===id)?.order;
      if(!Number.isSafeInteger(order))return null;
      return document.querySelector('[data-testid="conversation-turn-'+order+'"]');
+   }
+   function directionTo(targetIdx){
+     if(targetIdx<0)return 0;
+     const pos=new Map(index.rows.map((r,i)=>[r.id,i]));
+     let first=Infinity,last=-1;
+     for(const [nid,n] of index.nodes){
+       if(!n?.isConnected)continue;
+       const i=pos.get(nid);
+       if(i==null)continue;
+       if(i<first)first=i;
+       if(i>last)last=i;
+     }
+     if(last<0)return 0;
+     if(targetIdx<first)return -1;
+     if(targetIdx>last)return 1;
+     return 0;
+   }
+   async function seekToRow(id,el,reverse,valid,wait){
+     const targetIdx=index.rows.findIndex(r=>r.id===id);
+     if(targetIdx<0)return false;
+     const max=Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0));
+     if(max<=0)return false;
+     // Jump near estimated proportion first if far away
+     let dir=directionTo(targetIdx);
+     if(!dir&&index.rows.length>1){
+       const est=Math.round((max*targetIdx)/(index.rows.length-1));
+       el.scrollTo({top:reverse?est-max:est,behavior:'instant'});
+       await wait(120);
+       if(!valid())return false;
+       scan();
+       if(index.nodes.get(id)?.isConnected)return true;
+       dir=directionTo(targetIdx);
+     }
+     if(!dir)dir=targetIdx<(index.rows.length/2)?-1:1;
+     let stuck=0;
+     for(let step=0;step<60&&valid();step++){
+       const a=anchorFor(id);
+       if(a?.isConnected&&!index.nodes.get(id)?.isConnected){
+         const hint=el.scrollTop+a.getBoundingClientRect().top-topEdge(el);
+         el.scrollTo({top:hint,behavior:'instant'});
+         await wait(140);
+         if(!valid())return false;
+         scan(dir);
+         if(index.nodes.get(id)?.isConnected)return true;
+       }
+       const curDir=directionTo(targetIdx);
+       if(curDir)dir=curDir;
+       const {max:curMax,y}=logical(el,reverse);
+       const goal=dir<0?0:curMax;
+       if(Math.abs(y-goal)<2){
+         if(++stuck>=3)break;
+         await wait(140);
+         if(!valid())return false;
+         scan(dir);
+         if(index.nodes.get(id)?.isConnected)return true;
+         continue;
+       }
+       stuck=0;
+       const jump=Math.max(120,(el.clientHeight||600)*0.75);
+       const next=y+dir*Math.min(Math.abs(goal-y),jump);
+       el.scrollTo({top:reverse?next-curMax:next,behavior:'instant'});
+       await wait(70);
+       if(!valid())return false;
+       scan(dir);
+       if(index.nodes.get(id)?.isConnected)return true;
+     }
+     return !!index.nodes.get(id)?.isConnected;
    }
    async function travel(id){
      stop();const token=generation;
@@ -91,32 +170,38 @@ const ChatNavTravel=(()=>{
        try{
          if(!index.nodes.get(id)?.isConnected){
            const hint=anchorNode?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):index.offsets.get(id);
-           if(!Number.isFinite(hint))return false;
-           const dir=hint<start?-1:1;
-           el.scrollTo({top:hint,behavior:'instant'});
-           // Observe remounts via the panel observer, avoiding repeated full scans.
-           const delays=typeof MutationObserver==='undefined'?[60,220]:[70,120,150,150,200,220];
-           let realigned=false;
-           for(const delay of delays){
-             await wait(delay);
-             if(!valid())return false;
-             if(!index.nodes.get(id)?.isConnected&&!realigned&&anchorNode?.isConnected){
-               const drift=anchorNode.getBoundingClientRect().top-topEdge(el);
-               if(Math.abs(drift)>200){
-                 el.scrollTo({top:el.scrollTop+drift,behavior:'instant'});
-                 realigned=true;
+           if(Number.isFinite(hint)){
+             const dir=hint<start?-1:1;
+             el.scrollTo({top:hint,behavior:'instant'});
+             // Observe remounts via the panel observer, avoiding repeated full scans.
+             const delays=typeof MutationObserver==='undefined'?[60,220]:[70,120,150,150,200,220];
+             let realigned=false;
+             for(const delay of delays){
+               await wait(delay);
+               if(!valid())return false;
+               if(!index.nodes.get(id)?.isConnected&&!realigned&&anchorNode?.isConnected){
+                 const drift=anchorNode.getBoundingClientRect().top-topEdge(el);
+                 if(Math.abs(drift)>200){
+                   el.scrollTo({top:el.scrollTop+drift,behavior:'instant'});
+                   realigned=true;
+                 }
                }
+               if(!index.nodes.get(id)?.isConnected&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
+               if(index.nodes.get(id)?.isConnected)break;
              }
-             if(!index.nodes.get(id)?.isConnected&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
-             if(index.nodes.get(id)?.isConnected)break;
+           }
+           if(valid()&&!index.nodes.get(id)?.isConnected){
+             const found=await seekToRow(id,el,reverse,valid,wait);
+             if(!found)return false;
            }
          }
          if(!valid()||!index.nodes.get(id)?.isConnected)return false;
          beforeLand();
-         const waits=[48,90,120,150];
+         const waits=[48,90,120,150,180,200];
          for(let attempt=0;attempt<waits.length;attempt++){
            const target=index.nodes.get(id);
            if(!target?.isConnected||container(target)!==el)return false;
+           const beforeTop=el.scrollTop;
            align(el,target);
            await wait(waits[attempt]);
            if(!valid())return false;
@@ -129,13 +214,15 @@ const ChatNavTravel=(()=>{
            const max=Number.isFinite(el.scrollHeight)&&Number.isFinite(el.clientHeight)?Math.max(0,el.scrollHeight-el.clientHeight):NaN;
            const atStart=Number.isFinite(max)?(reverse?Math.abs(max+el.scrollTop)<2:Math.abs(el.scrollTop)<2):false;
            const atEnd=Number.isFinite(max)?(reverse?Math.abs(el.scrollTop)<2:Math.abs(el.scrollTop-max)<2):false;
-           const visibleTop=rect.top>=edge-3||(atStart&&rect.top>=0&&rect.bottom>edge);
-           const visibleBottom=rect.top<bottom-(atEnd?12:48);
-           const settled=attempt>0||rect.top<=edge+8||atEnd;
-           if(visibleTop&&visibleBottom&&settled){
+           const aligned=Math.abs(rect.top-edge)<=12;
+           const clampedOk=(atStart&&rect.top>=0&&rect.bottom>edge&&rect.top<bottom-12)||
+             (atEnd&&rect.top>=edge-3&&rect.top<bottom-12);
+           const moved=Math.abs(el.scrollTop-beforeTop)>=1;
+           const lastChance=attempt===waits.length-1&&moved&&rect.top>=edge-3&&rect.top<bottom-48;
+           if(aligned||clampedOk||lastChance){
              ok=true;
              index.offsets.set(id,el.scrollTop);
-             onLand();
+             onLand(id);
              return true;
            }
          }
@@ -148,9 +235,21 @@ const ChatNavTravel=(()=>{
          if(token===generation)busy=false;
        }
      }
+     const cancelled=()=>token!==generation||index.path!==location.pathname||!el.isConnected;
+     if(typeof loadAll==='function'){
+       report('전체 질문 불러오는 중…');
+       try{
+         const fetched=await loadAll();
+         if(cancelled())return;
+         if(fetched?.length){
+           report('전체 확인 · '+index.rows.length+'개 (스크롤 없음)');
+           if(token===generation)busy=false;
+           return;
+         }
+       }catch{}
+     }
      const saved=el.scrollTop,anchor=[...index.nodes].find(([,n])=>n?.isConnected&&n.getBoundingClientRect().bottom>80);
      const offset=anchor?.[1].getBoundingClientRect().top;
-     const cancelled=()=>token!==generation||index.path!==location.pathname||!el.isConnected;
      const wait=ms=>new Promise(r=>setTimeout(r,ms));
      const read=d=>{scan(d);report('전체 질문 탐색 중 · '+index.rows.length+'개')};
      const run=dir=>walk({el,reverse,read,stop:cancelled,wait,dir,hit:()=>false});
