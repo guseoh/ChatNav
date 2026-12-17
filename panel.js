@@ -8,7 +8,8 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
 [hidden]{display:none!important}aside,nav{z-index:2147483600}nav{max-height:78vh;overflow:auto;scrollbar-width:none}nav button:after{box-shadow:0 0 1px #111}nav button.on:after{outline:1px solid #777}.row{display:flex;align-items:center}.foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px}#status{display:block;padding:3px 8px;font-size:11px;min-width:0}#scanBtn{font-size:11px;padding:3px 7px;color:var(--ink);white-space:nowrap;flex-shrink:0}#list button{align-items:baseline}#list em{min-width:0}#list span{flex-shrink:0}#grip{touch-action:none}aside{max-height:95dvh;overflow:auto}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="row"><b>내 질문 <span id="count"></span></b><button id="back" hidden title="이전 위치로 돌아가기">↩</button><button id="pin">고정</button><button id="closeBtn" aria-label="닫기">✕</button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><button id="scanBtn" title="전체 질문 목록을 다시 불러옵니다">전체 탐색</button></div></aside>
 `;
  const $=s=>shadow.querySelector(s), panel=$('aside'), rail=$('nav'), list=$('#list'), search=$('#query'), pin=$('#pin'), status=$('#status'), scanBtn=$('#scanBtn');
- let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous,lockedActive;
+ let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous,lastJumpFailed=false;
+ const lock=ChatNavTravel.createActiveLock();
  const index=new ChatNavAdapter.QuestionIndex(location.pathname);
  const cidOf=()=>location.pathname.match(/\/c\/([^/]+)/)?.[1];
  async function loadAllFromApi(){
@@ -17,13 +18,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    const targetPath=index.path;
    const fetched=await ChatNavAdapter.fetchConversation(cid);
    if(!fetched?.length||index.path!==targetPath)return null;
-   const orderMap=new Map(index.rows.map(r=>[r.id,r.order]));
-   const apiIds=new Set(fetched.map(r=>r.id));
-   const liveExtra=index.rows.filter(r=>!apiIds.has(r.id)&&index.nodes.get(r.id)?.isConnected);
-   const nextRows=[...fetched.map(r=>{const o=orderMap.get(r.id);return o!==undefined?{...r,order:o}:r}),...liveExtra];
-   const keepIds=new Set(nextRows.map(r=>r.id));
-   for(const k of [...index.offsets.keys()])if(!keepIds.has(k)){index.offsets.delete(k);index.offsetHeights?.delete(k)}
-   index.rows=nextRows;
+   index.adopt(fetched);
    if(!host.isConnected){document.body.append(host);fit()}
    persist();
    draw();
@@ -32,10 +27,10 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  const nav=ChatNavTravel.createNavigator(index,{
    scan,
    loadAll:loadAllFromApi,
-   onStart:()=>{clearTimeout(timer);lockedActive=undefined},
+   onStart:()=>{clearTimeout(timer);lock.release()},
    report:message=>{status.textContent=message},
    beforeLand:()=>{},
-   onLand:id=>{if(id!=null)lockedActive=id;if(mode==='float')show('mini',false);track()}
+   onLand:id=>{lock.land(id);if(mode==='float')show('mini',false);track()}
  });
  const {stop,travel}=nav;
  const save=()=>{try{const p=chrome.storage?.local?.set?.({width,pinned:mode==='pin'});p?.catch?.(()=>{})}catch{}};
@@ -59,8 +54,8 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  let marked;
  const controls=new Map();
  function track(){
-   if(lockedActive!==undefined){const ln=index.nodes.get(lockedActive);const lt=ln?.isConnected?ln.getBoundingClientRect().top:NaN;if(!Number.isFinite(lt)||lt<-150||lt>=innerHeight)lockedActive=undefined}
-   index.active=lockedActive!==undefined?lockedActive:ChatNavTravel.trackPosition(index);
+   if(lock.id!==undefined){const ln=index.resolveNode(lock.id);const lt=ln?.isConnected?ln.getBoundingClientRect().top:NaN;if(!Number.isFinite(lt)||lt<-150||lt>=innerHeight)lock.release()}
+   index.active=lock.id!==undefined?lock.id:ChatNavTravel.trackPosition(index);
    if(marked===index.active)return;
    for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
    marked=index.active;
@@ -73,7 +68,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(hydrating||!index.rows.length)return;
    clearTimeout(cacheTimer);
    cacheTimer=setTimeout(()=>cache('store',index.rows.filter(r=>typeof r.id==='string')
-     .map(({id,text,order})=>({id,order,text:text.slice(0,360),offset:index.offsets.get(id)}))),220);
+     .map(({id,text,order})=>({id,order,text:text.slice(0,360),offset:index.offsets.get(id),offsetHeight:index.offsetHeights.get(id)}))),220);
  }
  async function restore(){
    const token=++epoch;
@@ -82,9 +77,17 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(token!==epoch)return;
    hydrating=false;
    if(saved?.length){
-     index.rows=ChatNavAdapter.merge(saved,index.rows);
-     if(index.rows.every(r=>Number.isInteger(r.order)))index.rows.sort((a,b)=>a.order-b.order);
-     for(const r of saved)if(Number.isFinite(r.offset)&&!index.offsets.has(r.id))index.offsets.set(r.id,r.offset);
+     if(!index.authoritative){
+       const rows=saved.map(({id,text,order})=>({id,text,order:Number.isSafeInteger(order)?order:undefined}));
+       index.rows=ChatNavAdapter.merge(rows,index.rows);
+       if(index.rows.every(r=>Number.isInteger(r.order)))index.rows.sort((a,b)=>a.order-b.order);
+     }
+     for(const r of saved){
+       const id=index.canonical(r.id);
+       if(!Number.isFinite(r.offset)||index.offsets.has(id))continue;
+       index.offsets.set(id,r.offset);
+       if(Number.isFinite(r.offsetHeight))index.offsetHeights.set(id,r.offsetHeight);
+     }
      if(!host.isConnected){document.body.append(host);fit()}
      draw();
    }
@@ -94,12 +97,22 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function undo(){
    const point=historyStack.pop();
    if(!Number.isFinite(point))return;
-   stop();lockedActive=undefined;back.hidden=!historyStack.length;
+   stop();lock.release();back.hidden=!historyStack.length;
    nav.container().scrollTo({top:point,behavior:'instant'});
    schedule();
  }
  back.onclick=undo;
- if(scanBtn)scanBtn.onclick=()=>{search.value='';draw();travel(null)};
+ // Once the list is known, "전체 탐색" means re-measuring positions by scrolling, as the failure hint promises.
+ async function fullScan(){
+   const forceWalk=index.rows.length>0&&(lastJumpFailed||index.authoritative);
+   await travel(null,{forceWalk});
+   if(forceWalk)lastJumpFailed=false;
+   syncScanTitle();
+ }
+ function syncScanTitle(){
+   if(scanBtn)scanBtn.title=index.rows.length&&(lastJumpFailed||index.authoritative)?'스크롤하며 모든 질문의 위치를 다시 확인합니다':'전체 질문 목록을 다시 불러옵니다';
+ }
+ if(scanBtn)scanBtn.onclick=()=>{search.value='';draw();fullScan()};
  let pendingOrigin;
  async function jump(id){
    route();
@@ -110,6 +123,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    const start=pendingOrigin;
    const ok=await travel(id);
    if(!nav.busy)pendingOrigin=undefined;
+   if(ok!==undefined){lastJumpFailed=!ok;syncScanTitle()}
    if(ok){
      historyStack.push(start);
      if(historyStack.length>20)historyStack.shift();
@@ -141,19 +155,23 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    }else if(msg.type==='chatnav:back'){
      undo();
    }else if(msg.type==='chatnav:clear'){
-     stop();lockedActive=undefined;epoch++;hydrating=false;clearTimeout(cacheTimer);cache('clear');
+     stop();lock.release();lastJumpFailed=false;epoch++;hydrating=false;clearTimeout(cacheTimer);cache('clear');
      index.reset(index.path);pageToken.clear();historyStack.length=0;back.hidden=true;scan();draw();
    }else if(msg.type==='chatnav:scan'){
      if(!host.isConnected)document.body.append(host);
      search.value='';
-     show(mode==='pin'?'pin':'float');draw();travel(null);
+     show(mode==='pin'?'pin':'float');draw();fullScan();
    }else return;
    reply({ok:true});
  });
  window.addEventListener('wheel',e=>{
-   if(e.target!==host)lockedActive=undefined;
+   if(e.target!==host)lock.release();
    if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}
  },{capture:true,passive:true});
+ // Explicit user scrolling always wins over the post-landing highlight lock.
+ window.addEventListener('touchstart',e=>{if(e.target!==host)lock.release()},{capture:true,passive:true});
+ const scrollKeys=new Set(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ']);
+ window.addEventListener('keydown',e=>{if(e.target!==host&&scrollKeys.has(e.key))lock.release()},true);
  function draw(){
    const scroll=list.scrollTop,miniScroll=rail.scrollTop;
    marked=undefined;controls.clear();list.replaceChildren();rail.replaceChildren();
@@ -200,7 +218,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function schedule(){if(!job)job=setTimeout(scan,120)}
  function route(){
    if(index.path===location.pathname)return;
-   stop();lockedActive=undefined;clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
+   stop();lock.release();lastJumpFailed=false;clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
    index.reset(location.pathname);restore();search.value='';host.remove();fit();draw();schedule();
  }
  const observer=new MutationObserver(changes=>{
@@ -217,7 +235,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  window.addEventListener('popstate',route);
  window.addEventListener('scroll',()=>{
    if(nav.busy)return;
-   lockedActive=undefined;
+   lock.onScroll();
    if(!raf)raf=requestAnimationFrame(()=>{raf=0;track()});
    clearTimeout(scrollScan);
    scrollScan=setTimeout(()=>{if(!nav.busy)scan()},180);

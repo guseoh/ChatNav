@@ -8,7 +8,7 @@ async function handle(msg,tab){
   if(msg.op==='clear'){await session.remove(key);return []}
   if(msg.op!=='store'||!Array.isArray(msg.rows))return [];
   const rows=msg.rows.slice(-1000).filter(r=>typeof r.id==='string'&&typeof r.text==='string')
-    .map(r=>({order:Number.isSafeInteger(r.order)?r.order:null,id:r.id.slice(0,160),text:r.text.slice(0,360),offset:Number.isFinite(r.offset)?r.offset:null}));
+    .map(r=>({order:Number.isSafeInteger(r.order)?r.order:null,id:r.id.slice(0,160),text:r.text.slice(0,360),offset:Number.isFinite(r.offset)?r.offset:null,offsetHeight:Number.isFinite(r.offsetHeight)?r.offsetHeight:null}));
   const data=await session.get(null);
   const keys=Object.keys(data).filter(k=>k.startsWith('chatnav:')&&k!==key)
     .sort((a,b)=>data[b].at-data[a].at);

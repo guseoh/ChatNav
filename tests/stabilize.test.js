@@ -36,8 +36,8 @@ test('parseConversation extracts only active-branch user questions in order',()=
     }
   };
   assert.deepEqual(parseConversation(payload),[
-    {id:'m1',text:'첫 번째 질문',order:undefined},
-    {id:'m3',text:'이미지 첨부',order:undefined}
+    {id:'m1',text:'첫 번째 질문',order:undefined,aliases:['u1']},
+    {id:'m3',text:'이미지 첨부',order:undefined,aliases:['u2']}
   ]);
 });
 

@@ -50,9 +50,25 @@ const ChatNavTravel=(()=>{
    return nodes[Math.max(0,lo-1)][0];
  }
 
+ // After a programmatic landing the browser still delivers trailing scroll events.
+ // Those must not clear the highlight; explicit user input releases it at once.
+ function createActiveLock({grace=400,now=()=>globalThis.performance?.now?.()??Date.now()}={}){
+   let id,at=-Infinity;
+   return {
+     get id(){return id},
+     land(next){if(next!=null){id=next;at=now()}},
+     onScroll(){if(now()-at>=grace){id=undefined}},
+     release(){id=undefined;at=-Infinity}
+   };
+ }
+
  function createNavigator(index, {scan, onStart, report, beforeLand, onLand, loadAll}) {
    let generation=0,busy=false;
+   const turnSelector='[data-testid^="conversation-turn-"]';
    function stop(){generation++;busy=false}
+   const canonical=id=>typeof index.canonical==='function'?index.canonical(id):id;
+   const nodeOf=id=>typeof index.resolveNode==='function'?index.resolveNode(id):index.nodes.get(id);
+   const mountedNow=id=>!!nodeOf(id)?.isConnected;
    function scrollRange(el){
      if(!el||!Number.isFinite(el.scrollHeight)||!Number.isFinite(el.clientHeight))return 0;
      return el.scrollHeight-el.clientHeight;
@@ -73,6 +89,7 @@ const ChatNavTravel=(()=>{
      }
      return best;
    }
+   const holdsTurns=el=>typeof el?.querySelector==='function'&&!!el.querySelector(turnSelector+',article');
    function container(target){
      const seed=target?.isConnected?target:findConnectedNode();
      const ancestors=[];
@@ -95,7 +112,8 @@ const ChatNavTravel=(()=>{
        if(main.querySelectorAll){
          for(const el of main.querySelectorAll('*'))if(isScrollable(el))candidates.push(el);
        }
-       const best=pickBestScrollable(candidates);
+       // A side list can scroll further than the thread; prefer the scroller that holds turns.
+       const best=pickBestScrollable(candidates.filter(holdsTurns))||pickBestScrollable(candidates);
        if(best)return best;
      }
      return document.scrollingElement||document.documentElement;
@@ -103,8 +121,9 @@ const ChatNavTravel=(()=>{
    // A turn wrapper can survive while its message bubble is virtualized.
    function anchorFor(id){
      if(typeof id!=='string'||!globalThis.CSS?.escape)return null;
-     const key=CSS.escape(id);
-     const wrapper=document.querySelector('[data-message-id="'+key+'"],[data-turn-key="'+key+'"],[data-turn-id="'+key+'"]');
+     const keys=(typeof index.aliasesOf==='function'?index.aliasesOf(id):[id]).filter(k=>typeof k==='string'&&k);
+     const selector=keys.map(k=>{const key=CSS.escape(k);return '[data-message-id="'+key+'"],[data-turn-key="'+key+'"],[data-turn-id="'+key+'"]'}).join(',');
+     const wrapper=selector&&document.querySelector(selector);
      if(wrapper)return wrapper;
      const order=index.rows.find(row=>row.id===id)?.order;
      if(!Number.isSafeInteger(order))return null;
@@ -124,15 +143,20 @@ const ChatNavTravel=(()=>{
      if(typeof document!=='undefined'&&document.querySelectorAll){
        for(const w of document.querySelectorAll('[data-turn-key],[data-turn-id]')){
          const k=w.getAttribute('data-turn-key')||w.getAttribute('data-turn-id');
-         if(k&&pos.has(k))record(k,w);
+         const c=k&&canonical(k);
+         if(c&&pos.has(c))record(c,w);
        }
      }
      return {first,last,firstNode,lastNode};
    }
+   const keyOf=b=>b.first+':'+b.last;
    function turnBox(node){
      if(!node?.isConnected)return null;
      const wrap=node.closest?.('[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"]')||node;
      return wrap.getBoundingClientRect?.()||null;
+   }
+   function viewBottom(el){
+     return Math.min(globalThis.innerHeight||Infinity,el.getBoundingClientRect?.().bottom??Infinity);
    }
    function stepDeltaFor(dir,el,bounds,allowTurnSkip,stepScale){
      const ch=el.clientHeight||600;
@@ -156,6 +180,63 @@ const ChatNavTravel=(()=>{
      }
      return dir*base;
    }
+   // Poll briefly after a scroll: continue as soon as the target or another user turn mounts,
+   // but give heavy renders up to maxMs so the next step does not overshoot.
+   async function settle(id,dir,valid,wait,maxMs,beforeKey){
+     for(let waited=0;waited<maxMs;){
+       await wait(35);waited+=35;
+       if(!valid())return 'cancelled';
+       scan(dir);
+       if(mountedNow(id))return 'found';
+       if(keyOf(mountedBounds())!==beforeKey)return 'changed';
+     }
+     return 'timeout';
+   }
+   // Which way is the target, judged from the conversation-turn numbers on screen?
+   function turnDirection(targetIdx,el){
+     const rows=index.rows;
+     const own=rows[targetIdx]?.order;
+     let lo=-Infinity,hi=Infinity;
+     if(Number.isSafeInteger(own)){lo=hi=own}
+     else{
+       for(let i=targetIdx-1;i>=0;i--)if(Number.isSafeInteger(rows[i].order)){lo=rows[i].order;break}
+       for(let i=targetIdx+1;i<rows.length;i++)if(Number.isSafeInteger(rows[i].order)){hi=rows[i].order;break}
+     }
+     if(lo===-Infinity&&hi===Infinity)return 0;
+     if(typeof document==='undefined'||typeof document.querySelectorAll!=='function')return 0;
+     const bottom=viewBottom(el);
+     let min=Infinity,max=-Infinity;
+     for(const w of document.querySelectorAll(turnSelector)){
+       const m=/^conversation-turn-(\d+)$/.exec(w.getAttribute?.('data-testid')||'');
+       if(!m)continue;
+       const r=w.getBoundingClientRect?.();
+       if(r&&(r.bottom<0||r.top>bottom))continue;
+       const n=Number(m[1]);
+       if(n<min)min=n;
+       if(n>max)max=n;
+     }
+     if(min===Infinity)return 0;
+     if(Number.isSafeInteger(own))return own<min?-1:own>max?1:0;
+     if(max<=lo)return 1;
+     if(min>=hi)return -1;
+     return 0;
+   }
+   // No indexed question is mounted (e.g. landed inside a long answer): look a little up, then down.
+   async function probe(id,el,reverse,valid,wait){
+     const ch=el.clientHeight||600;
+     for(const delta of [-ch*0.9,ch*1.8]){
+       const {max,y}=logical(el,reverse);
+       const next=Math.max(0,Math.min(max,y+delta));
+       if(Math.abs(next-y)<2)continue;
+       const before=keyOf(mountedBounds());
+       el.scrollTo({top:reverse?next-max:next,behavior:'instant'});
+       const r=await settle(id,delta<0?-1:1,valid,wait,280,before);
+       if(r==='cancelled'||r==='found')return r;
+       if(mountedBounds().last>=0)return 'bounds';
+     }
+     return 'none';
+   }
+   const dirFor=(targetIdx,b)=>b.last<0?0:(targetIdx<b.first?-1:targetIdx>b.last?1:0);
    async function seekToRow(id,el,reverse,valid,wait,diag){
      const targetIdx=index.rows.findIndex(r=>r.id===id);
      if(diag){diag.targetIdx=targetIdx;diag.rows=index.rows.length;diag.steps=0}
@@ -163,7 +244,7 @@ const ChatNavTravel=(()=>{
      const initMax=Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0));
      if(initMax<=0)return false;
      let bounds=mountedBounds();
-     let dir=bounds.last<0?0:(targetIdx<bounds.first?-1:targetIdx>bounds.last?1:0);
+     let dir=dirFor(targetIdx,bounds);
      const farAway=bounds.last<0||(dir<0&&bounds.first-targetIdx>=3)||(dir>0&&targetIdx-bounds.last>=3);
      if(farAway&&index.rows.length>1){
        const est=Math.round((initMax*targetIdx)/(index.rows.length-1));
@@ -171,9 +252,21 @@ const ChatNavTravel=(()=>{
        await wait(targetIdx===0||targetIdx===index.rows.length-1?220:160);
        if(!valid())return false;
        scan();
-       if(index.nodes.get(id)?.isConnected)return true;
+       if(mountedNow(id))return true;
        bounds=mountedBounds();
-       dir=bounds.last<0?0:(targetIdx<bounds.first?-1:targetIdx>bounds.last?1:0);
+       dir=dirFor(targetIdx,bounds);
+     }
+     if(bounds.last<0){
+       // Do not guess a direction from the list position; read where we are first.
+       dir=turnDirection(targetIdx,el);
+       if(!dir){
+         const r=await probe(id,el,reverse,valid,wait);
+         if(r==='cancelled')return false;
+         if(r==='found')return true;
+         bounds=mountedBounds();
+         dir=dirFor(targetIdx,bounds)||turnDirection(targetIdx,el);
+       }
+       if(diag)diag.probe=dir;
      }
      if(!dir)dir=targetIdx<(index.rows.length/2)?-1:1;
      let prevDir=0,flips=0,stuck=0,edgeReversals=0,anchorTries=0;
@@ -181,21 +274,33 @@ const ChatNavTravel=(()=>{
      for(let step=0;step<200&&valid();step++){
        if(diag)diag.steps=step+1;
        const a=anchorFor(id);
-       if(a?.isConnected&&!index.nodes.get(id)?.isConnected&&anchorTries<2){
+       if(a?.isConnected&&!mountedNow(id)&&anchorTries<2){
          anchorTries++;
          const hint=el.scrollTop+a.getBoundingClientRect().top-topEdge(el);
          el.scrollTo({top:hint,behavior:'instant'});
          await wait(160);
          if(!valid())return false;
          scan(dir);
-         if(index.nodes.get(id)?.isConnected)return true;
+         if(mountedNow(id))return true;
        }
-       const {max:curMax,y}=logical(el,reverse);
+       let {max:curMax,y}=logical(el,reverse);
        bounds=mountedBounds();
        if(diag)diag.bounds=[bounds.first,bounds.last];
-       const boundsKey=bounds.first+':'+bounds.last;
+       let boundsKey=keyOf(bounds);
        if(Number.isFinite(lastY)&&Math.abs(y-lastY)<4&&boundsKey===lastBoundsKey){
-         if(++noProgress>=5)break;
+         // Let a pending reflow finish once before calling it no progress.
+         await wait(200);
+         if(!valid())return false;
+         scan(dir);
+         if(mountedNow(id))return true;
+         ({max:curMax,y}=logical(el,reverse));
+         bounds=mountedBounds();
+         boundsKey=keyOf(bounds);
+         if(Math.abs(y-lastY)<4&&boundsKey===lastBoundsKey){
+           if(++noProgress>=5)break;
+         }else{
+           noProgress=0;
+         }
        }else{
          noProgress=0;
        }
@@ -228,7 +333,7 @@ const ChatNavTravel=(()=>{
            await wait(180);
            if(!valid())return false;
            scan(dir);
-           if(index.nodes.get(id)?.isConnected)return true;
+           if(mountedNow(id))return true;
            continue;
          }
        }else{
@@ -239,40 +344,54 @@ const ChatNavTravel=(()=>{
        const gap=bounds.last<0?Infinity:(dir<0?bounds.first-targetIdx:targetIdx-bounds.last);
        const allowTurnSkip=gap>=2||flips===0;
        const stepScale=gap>=2?0.9:(flips===0?0.85:(flips===1?0.55:0.35));
-       const boost=noProgress>0?noProgress+1:1;
+       const boost=noProgress>0?Math.min(2,noProgress+1):1;
        const rawDelta=stepDeltaFor(dir,el,bounds,allowTurnSkip,stepScale)*boost;
        const clamped=dir>0?Math.min(goal-y,rawDelta):Math.max(goal-y,rawDelta);
        const next=y+clamped;
        const moved=Math.abs(next-y);
        el.scrollTo({top:reverse?next-curMax:next,behavior:'instant'});
-       await wait(moved>(el.clientHeight||600)*1.5?160:75);
-       if(!valid())return false;
-       scan(dir);
-       if(index.nodes.get(id)?.isConnected)return true;
+       const r=await settle(id,dir,valid,wait,moved>(el.clientHeight||600)*1.5?280:160,boundsKey);
+       if(r==='cancelled')return false;
+       if(r==='found')return true;
      }
-     return !!index.nodes.get(id)?.isConnected;
+     return mountedNow(id);
    }
-   async function travel(id){
+   // The target unmounted while landing (virtualizer reflow). Find it again once instead of rolling back.
+   async function recover(id,el,reverse,valid,wait,diag){
+     scan();
+     if(mountedNow(id))return true;
+     const a=anchorFor(id);
+     if(a?.isConnected){
+       el.scrollTo({top:el.scrollTop+a.getBoundingClientRect().top-topEdge(el),behavior:'instant'});
+       await wait(160);
+       if(!valid())return false;
+       scan();
+       if(mountedNow(id))return true;
+     }
+     return valid()&&await seekToRow(id,el,reverse,valid,wait,diag);
+   }
+   async function travel(id,options={}){
      stop();const token=generation;
      busy=true;onStart();
-     const mounted=index.nodes.get(id);
+     const mounted=nodeOf(id);
      const anchorNode=id!=null&&!mounted?.isConnected?anchorFor(id):null;
      let el=container(anchorNode||mounted);
      let reverse=getComputedStyle(el).flexDirection==='column-reverse';
      if(id!=null){
-       const start=el.scrollTop;
+       // Rollback always targets the scroller we started from, even if landing switches containers.
+       const originEl=el,start=el.scrollTop;
        const valid=()=>token===generation&&index.path===location.pathname&&el.isConnected;
        const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-       let ok=false,reason='unknown';
+       let ok=false,reason='unknown',switchedStart;
        const diag={};
        try{
-         if(!index.nodes.get(id)?.isConnected){
+         if(!mountedNow(id)){
            const fromAnchor=!!anchorNode;
            let cachedHint=index.offsets.get(id);
            const savedH=index.offsetHeights?.get(id);
            if(!fromAnchor&&Number.isFinite(cachedHint)&&Number.isFinite(savedH)&&savedH>0&&Number.isFinite(el.scrollHeight)&&el.scrollHeight>0){
              const ratioDiff=Math.abs(el.scrollHeight-savedH)/savedH;
-             if(ratioDiff>0.25){index.offsets.delete(id);index.offsetHeights.delete(id);cachedHint=undefined}
+             if(ratioDiff>0.10){index.offsets.delete(id);index.offsetHeights.delete(id);cachedHint=undefined}
            }
            const hint=fromAnchor?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):cachedHint;
            if(Number.isFinite(hint)){
@@ -283,51 +402,67 @@ const ChatNavTravel=(()=>{
              for(const delay of delays){
                await wait(delay);
                if(!valid()){reason='cancelled';return false}
-               if(!index.nodes.get(id)?.isConnected&&!realigned&&anchorNode?.isConnected){
+               if(!mountedNow(id)&&!realigned&&anchorNode?.isConnected){
                  const drift=anchorNode.getBoundingClientRect().top-topEdge(el);
                  if(Math.abs(drift)>200){
                    el.scrollTo({top:el.scrollTop+drift,behavior:'instant'});
                    realigned=true;
                  }
                }
-               if(!index.nodes.get(id)?.isConnected&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
-               if(index.nodes.get(id)?.isConnected)break;
+               if(!mountedNow(id)&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
+               if(mountedNow(id))break;
              }
-             if(!fromAnchor&&!index.nodes.get(id)?.isConnected){index.offsets.delete(id);index.offsetHeights?.delete(id)}
+             // An offset without a saved height (older cache) is a one-shot hint.
+             if(!fromAnchor&&!mountedNow(id)){index.offsets.delete(id);index.offsetHeights?.delete(id)}
            }
-           if(valid()&&!index.nodes.get(id)?.isConnected){
+           if(valid()&&!mountedNow(id)){
              const found=await seekToRow(id,el,reverse,valid,wait,diag);
              if(!found){reason='not-mounted';return false}
            }
          }
-         const initialTarget=index.nodes.get(id);
+         const initialTarget=nodeOf(id);
          if(!valid()||!initialTarget?.isConnected){reason='not-connected';return false}
          const resolved=container(initialTarget);
          if(resolved&&resolved.isConnected&&resolved!==el){
            el=resolved;
+           switchedStart=el.scrollTop;
            reverse=getComputedStyle(el).flexDirection==='column-reverse';
          }
          beforeLand();
          const waits=[60,110,150,180,200,220,240];
-         let stableCount=0;
+         let stableCount=0,nativeTries=0,recovered=false,prevTop=NaN;
+         const tryRecover=async()=>{
+           if(recovered)return false;
+           recovered=true;
+           diag.recovered=true;
+           return await recover(id,el,reverse,valid,wait,diag)&&valid();
+         };
          for(let attempt=0;attempt<waits.length;attempt++){
-           const target=index.nodes.get(id);
-           if(!target?.isConnected){reason='unmounted-mid-land';return false}
+           const target=nodeOf(id);
+           if(!target?.isConnected){
+             if(await tryRecover()){stableCount=0;prevTop=NaN;attempt=-1;continue}
+             reason=valid()?'unmounted-mid-land':'cancelled';return false;
+           }
            const beforeRectTop=target.getBoundingClientRect().top;
            align(el,target);
-           if(attempt===1&&Math.abs(target.getBoundingClientRect().top-beforeRectTop)<1&&
+           const unmoved=Math.abs(target.getBoundingClientRect().top-beforeRectTop)<1;
+           if(attempt>=1&&unmoved&&nativeTries<2&&
              Math.abs(beforeRectTop-topEdge(el))>24&&typeof target.scrollIntoView==='function'){
+             nativeTries++;
              target.scrollIntoView({behavior:'instant',block:'start'});
              align(el,target);
            }
            await wait(waits[attempt]);
            if(!valid()){reason='cancelled';return false}
            if(!target.isConnected)scan();
-           const live=index.nodes.get(id);
-           if(!live?.isConnected){reason='unmounted-after-wait';return false}
+           const live=nodeOf(id);
+           if(!live?.isConnected){
+             if(await tryRecover()){stableCount=0;prevTop=NaN;attempt=-1;continue}
+             reason=valid()?'unmounted-after-wait':'cancelled';return false;
+           }
            const rect=live.getBoundingClientRect();
            const edge=topEdge(el);
-           const bottom=Math.min(globalThis.innerHeight||Infinity,el.getBoundingClientRect?.().bottom??Infinity);
+           const bottom=viewBottom(el);
            const max=Number.isFinite(el.scrollHeight)&&Number.isFinite(el.clientHeight)?Math.max(0,el.scrollHeight-el.clientHeight):NaN;
            const atStart=Number.isFinite(max)?(reverse?Math.abs(max+el.scrollTop)<2:Math.abs(el.scrollTop)<2):false;
            const atEnd=Number.isFinite(max)?(reverse?Math.abs(el.scrollTop)<2:Math.abs(el.scrollTop-max)<2):false;
@@ -335,34 +470,30 @@ const ChatNavTravel=(()=>{
            const clampedOk=(atStart&&rect.top>=0&&rect.bottom>edge&&rect.top<bottom-12)||
              (atEnd&&rect.top>=edge-3&&rect.top<bottom-12);
            if(aligned||clampedOk){
-             if(++stableCount>=2){
-               ok=true;
-               index.offsets.set(id,el.scrollTop);
-               index.offsetHeights?.set(id,el.scrollHeight);
-               onLand(id);
-               return true;
-             }
+             if(++stableCount>=2){ok=true;break}
            }else{
              stableCount=0;
            }
-           const visibleFallback=attempt===waits.length-1&&rect.top>=0&&rect.top<bottom-24;
-           if(visibleFallback){
-             ok=true;
-             index.offsets.set(id,el.scrollTop);
-             index.offsetHeights?.set(id,el.scrollHeight);
-             onLand(id);
-             return true;
-           }
+           // Settled and clearly in the upper part of the view: good enough, no rollback.
+           const steady=Number.isFinite(prevTop)&&Math.abs(rect.top-prevTop)<4;
+           if(attempt===waits.length-1&&steady&&rect.top>=0&&rect.top<bottom*0.65){ok=true;break}
+           prevTop=rect.top;
            reason='off-target(top='+Math.round(rect.top)+',edge='+Math.round(edge)+',bottom='+Math.round(bottom)+')';
          }
-         return false;
+         if(ok){
+           index.offsets.set(id,el.scrollTop);
+           index.offsetHeights?.set(id,el.scrollHeight);
+           onLand(id);
+         }
+         return ok;
        }finally{
          const failed=valid()&&!ok;
          if(failed){
            index.offsets.delete(id);
            index.offsetHeights?.delete(id);
-           if(el.scrollTop!==start)el.scrollTo({top:start,behavior:'instant'});
-           if(typeof console!=='undefined'&&console.warn)console.warn('[ChatNav] jump failed:',reason,{id,scrollTop:el.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,...diag});
+           if(el!==originEl&&Number.isFinite(switchedStart)&&el.isConnected&&el.scrollTop!==switchedStart)el.scrollTo({top:switchedStart,behavior:'instant'});
+           if(originEl.scrollTop!==start)originEl.scrollTo({top:start,behavior:'instant'});
+           if(typeof console!=='undefined'&&console.warn)console.warn('[ChatNav] jump failed:',reason,{id,scrollTop:originEl.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,...diag});
            report('질문 위치를 확인하지 못했습니다. 전체 탐색으로 위치를 갱신해 주세요.');
          }
          if(token===generation)busy=false;
@@ -371,23 +502,26 @@ const ChatNavTravel=(()=>{
          }
        }
      }
+     const forceWalk=!!options?.forceWalk;
      const cancelled=()=>token!==generation||index.path!==location.pathname||!el.isConnected;
      if(typeof loadAll==='function'){
        report('전체 질문 불러오는 중…');
        try{
          const fetched=await loadAll();
          if(cancelled())return;
-         if(fetched?.length){
+         if(fetched?.length&&!forceWalk){
            report('전체 확인 · '+index.rows.length+'개 (스크롤 없음)');
            if(token===generation)busy=false;
            return;
          }
        }catch{}
+       if(cancelled())return;
      }
      const saved=el.scrollTop,anchor=[...index.nodes].find(([,n])=>n?.isConnected&&n.getBoundingClientRect().bottom>80);
      const offset=anchor?.[1].getBoundingClientRect().top;
      const wait=ms=>new Promise(r=>setTimeout(r,ms));
-     const read=d=>{scan(d);report('전체 질문 탐색 중 · '+index.rows.length+'개')};
+     const label=forceWalk?'질문 위치 갱신 중 · ':'전체 질문 탐색 중 · ';
+     const read=d=>{scan(d);report(label+index.rows.length+'개')};
      const run=dir=>walk({el,reverse,read,stop:cancelled,wait,dir,hit:()=>false});
      let finished=false;
      try{
@@ -401,7 +535,7 @@ const ChatNavTravel=(()=>{
            scan();
            const origin=anchor&&index.nodes.get(anchor[0]);
            if(origin?.isConnected)el.scrollBy({top:origin.getBoundingClientRect().top-offset,behavior:'instant'});
-           report(finished?'탐색 종료 · '+index.rows.length+'개 확인':'탐색 시간 초과 · 일부 질문만 확인');
+           report(finished?(forceWalk?'위치 갱신 완료 · ':'탐색 종료 · ')+index.rows.length+'개 확인':'탐색 시간 초과 · 일부 질문만 확인');
          }
        }
        if(token===generation)busy=false;
@@ -416,6 +550,6 @@ const ChatNavTravel=(()=>{
    }
    return {stop,container,travel,get busy(){return busy}};
  }
- return {logical,combine,walk,trackPosition,createNavigator};
+ return {logical,combine,walk,trackPosition,createActiveLock,createNavigator};
 })();
 if(typeof module!=='undefined')module.exports=ChatNavTravel;
