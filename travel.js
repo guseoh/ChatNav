@@ -82,7 +82,6 @@ const ChatNavTravel=(()=>{
        p=p.parentElement;
      }
      if(ancestors.length){
-       // Prefer the ancestor with the largest scrollable range, avoiding 1px subpixel wrappers.
        const best=pickBestScrollable(ancestors);
        if(best)return best;
      }
@@ -111,40 +110,64 @@ const ChatNavTravel=(()=>{
      if(!Number.isSafeInteger(order))return null;
      return document.querySelector('[data-testid="conversation-turn-'+order+'"]');
    }
-   function directionTo(targetIdx){
-     if(targetIdx<0)return 0;
+   function mountedBounds(){
      const pos=new Map(index.rows.map((r,i)=>[r.id,i]));
-     let first=Infinity,last=-1;
+     let first=Infinity,last=-1,firstNode=null,lastNode=null;
      for(const [nid,n] of index.nodes){
        if(!n?.isConnected)continue;
        const i=pos.get(nid);
        if(i==null)continue;
-       if(i<first)first=i;
-       if(i>last)last=i;
+       if(i<first){first=i;firstNode=n}
+       if(i>last){last=i;lastNode=n}
      }
-     if(last<0)return 0;
-     if(targetIdx<first)return -1;
-     if(targetIdx>last)return 1;
-     return 0;
+     return {first,last,firstNode,lastNode};
+   }
+   function turnBox(node){
+     if(!node?.isConnected)return null;
+     const wrap=node.closest?.('[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"]')||node;
+     return wrap.getBoundingClientRect?.()||null;
+   }
+   function stepDeltaFor(dir,el,bounds){
+     const ch=el.clientHeight||600;
+     const edge=topEdge(el);
+     const elBottom=Math.min(globalThis.innerHeight||Infinity,el.getBoundingClientRect?.().bottom??ch);
+     const base=Math.max(120,ch*1.25);
+     if(dir>0&&bounds.lastNode){
+       const box=turnBox(bounds.lastNode);
+       if(box&&Number.isFinite(box.bottom)&&box.bottom>elBottom){
+         // Jump past the entire tall turn in one step instead of crawling 650px at a time.
+         return Math.max(base,box.bottom-edge+40);
+       }
+     }else if(dir<0&&bounds.firstNode){
+       const box=turnBox(bounds.firstNode);
+       if(box&&Number.isFinite(box.top)&&box.top<edge-ch){
+         return -Math.max(base,elBottom-box.top+40);
+       }
+     }
+     return dir*base;
    }
    async function seekToRow(id,el,reverse,valid,wait){
      const targetIdx=index.rows.findIndex(r=>r.id===id);
      if(targetIdx<0)return false;
      const max=Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0));
      if(max<=0)return false;
-     let dir=directionTo(targetIdx);
-     if(!dir&&index.rows.length>1){
+     let bounds=mountedBounds();
+     let dir=bounds.last<0?0:(targetIdx<bounds.first?-1:targetIdx>bounds.last?1:0);
+     // If target is multiple turns away or nothing is mounted, jump proportionally first.
+     const farAway=bounds.last<0||(dir<0&&bounds.first-targetIdx>=3)||(dir>0&&targetIdx-bounds.last>=3);
+     if(farAway&&index.rows.length>1){
        const est=Math.round((max*targetIdx)/(index.rows.length-1));
        el.scrollTo({top:reverse?est-max:est,behavior:'instant'});
        await wait(120);
        if(!valid())return false;
        scan();
        if(index.nodes.get(id)?.isConnected)return true;
-       dir=directionTo(targetIdx);
+       bounds=mountedBounds();
+       dir=bounds.last<0?0:(targetIdx<bounds.first?-1:targetIdx>bounds.last?1:0);
      }
      if(!dir)dir=targetIdx<(index.rows.length/2)?-1:1;
      let stuck=0;
-     for(let step=0;step<60&&valid();step++){
+     for(let step=0;step<120&&valid();step++){
        const a=anchorFor(id);
        if(a?.isConnected&&!index.nodes.get(id)?.isConnected){
          const hint=el.scrollTop+a.getBoundingClientRect().top-topEdge(el);
@@ -154,8 +177,11 @@ const ChatNavTravel=(()=>{
          scan(dir);
          if(index.nodes.get(id)?.isConnected)return true;
        }
-       const curDir=directionTo(targetIdx);
-       if(curDir)dir=curDir;
+       bounds=mountedBounds();
+       if(bounds.last>=0){
+         if(targetIdx<bounds.first)dir=-1;
+         else if(targetIdx>bounds.last)dir=1;
+       }
        const {max:curMax,y}=logical(el,reverse);
        const goal=dir<0?0:curMax;
        if(Math.abs(y-goal)<2){
@@ -167,10 +193,11 @@ const ChatNavTravel=(()=>{
          continue;
        }
        stuck=0;
-       const jump=Math.max(120,(el.clientHeight||600)*0.75);
-       const next=y+dir*Math.min(Math.abs(goal-y),jump);
+       const rawDelta=stepDeltaFor(dir,el,bounds);
+       const clamped=dir>0?Math.min(goal-y,rawDelta):Math.max(goal-y,rawDelta);
+       const next=y+clamped;
        el.scrollTo({top:reverse?next-curMax:next,behavior:'instant'});
-       await wait(70);
+       await wait(90);
        if(!valid())return false;
        scan(dir);
        if(index.nodes.get(id)?.isConnected)return true;
@@ -218,20 +245,20 @@ const ChatNavTravel=(()=>{
          }
          const initialTarget=index.nodes.get(id);
          if(!valid()||!initialTarget?.isConnected){reason='not-connected';return false}
-         // Re-bind to the target's actual scroll parent in case initial container was a fallback.
          const resolved=container(initialTarget);
          if(resolved&&resolved.isConnected&&resolved!==el){
            el=resolved;
            reverse=getComputedStyle(el).flexDirection==='column-reverse';
          }
          beforeLand();
-         const waits=[48,90,120,150,180,200];
+         // Hold until target stays aligned across two consecutive checks to absorb virtualizer shifts.
+         const waits=[60,110,150,180,200,220,240];
+         let stableCount=0;
          for(let attempt=0;attempt<waits.length;attempt++){
            const target=index.nodes.get(id);
            if(!target?.isConnected){reason='unmounted-mid-land';return false}
            const beforeRectTop=target.getBoundingClientRect().top;
            align(el,target);
-           // If scrollBy did not move an off-screen target, fall back to native scrollIntoView.
            if(attempt===1&&Math.abs(target.getBoundingClientRect().top-beforeRectTop)<1&&
              Math.abs(beforeRectTop-topEdge(el))>24&&typeof target.scrollIntoView==='function'){
              target.scrollIntoView({behavior:'instant',block:'start'});
@@ -251,8 +278,18 @@ const ChatNavTravel=(()=>{
            const aligned=Math.abs(rect.top-edge)<=12;
            const clampedOk=(atStart&&rect.top>=0&&rect.bottom>edge&&rect.top<bottom-12)||
              (atEnd&&rect.top>=edge-3&&rect.top<bottom-12);
+           if(aligned||clampedOk){
+             if(++stableCount>=2){
+               ok=true;
+               index.offsets.set(id,el.scrollTop);
+               onLand(id);
+               return true;
+             }
+           }else{
+             stableCount=0;
+           }
            const visibleFallback=attempt===waits.length-1&&rect.top>=0&&rect.top<bottom-24;
-           if(aligned||clampedOk||visibleFallback){
+           if(visibleFallback){
              ok=true;
              index.offsets.set(id,el.scrollTop);
              onLand(id);

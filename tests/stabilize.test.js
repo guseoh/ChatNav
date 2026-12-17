@@ -195,3 +195,69 @@ test('travel falls back to native scrollIntoView when scrollBy fails to move tar
   assert.equal(await nav.travel('q1'),true);
   assert.equal(usedNative,true);
 });
+
+test('seekToRow jumps across a 14617px tall virtualized turn in minimal steps',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  let scrolls=0;
+  const sc={
+    scrollTop:15000,isConnected:true,clientHeight:869,scrollHeight:35000,
+    getBoundingClientRect:()=>({top:0,bottom:869}),
+    scrollTo({top}){scrolls++;this.scrollTop=Math.max(0,Math.min(34131,top))},
+    scrollBy({top}){scrolls++;this.scrollTop=Math.max(0,Math.min(34131,this.scrollTop+top))}
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  const index=new QuestionIndex('/c/a');
+  // 3 turns: turn0 at 8500 (h=6406), turn1 at 15000 (h=14617), turn2 at 29650 (h=3000)
+  const turns=[
+    {id:'t0',y:8500,h:6406},
+    {id:'t1',y:15000,h:14617},
+    {id:'t2',y:29650,h:3000}
+  ];
+  index.rows=turns.map(t=>({id:t.id,text:t.id}));
+  const makeNode=t=>{
+    const wrap={isConnected:true,getBoundingClientRect:()=>({top:t.y-sc.scrollTop,bottom:t.y+t.h-sc.scrollTop})};
+    return {isConnected:true,parentElement:sc,closest:()=>wrap,getBoundingClientRect:()=>({top:t.y-sc.scrollTop,bottom:t.y+40-sc.scrollTop})};
+  };
+  const refresh=()=>{
+    index.nodes.clear();index.mounted=[];
+    for(const t of turns){
+      const top=t.y-sc.scrollTop,bottom=t.y+t.h-sc.scrollTop;
+      if(bottom>=-200&&top<=1100){
+        const n=makeNode(t);
+        index.nodes.set(t.id,n);
+        index.mounted.push([t.id,n]);
+      }
+    }
+  };
+  refresh();
+  const nav=createNavigator(index,{scan:refresh,onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(await nav.travel('t2'),true);
+  assert.equal(index.nodes.get('t2').getBoundingClientRect().top,80);
+  assert.ok(scrolls<=5,'expected <=5 scrolls across 14617px turn, got '+scrolls);
+});
+
+test('travel re-aligns if virtualizer shifts layout after initial alignment',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  let targetY=10000,shifted=false;
+  const sc={
+    scrollTop:0,isConnected:true,clientHeight:869,scrollHeight:35000,
+    getBoundingClientRect:()=>({top:0,bottom:869}),
+    scrollTo({top}){this.scrollTop=top},
+    scrollBy({top}){
+      this.scrollTop+=top;
+      if(!shifted){
+        shifted=true;
+        setTimeout(()=>{targetY+=6400},30);
+      }
+    }
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  const node={isConnected:true,parentElement:sc,getBoundingClientRect:()=>({top:targetY-sc.scrollTop,bottom:targetY+40-sc.scrollTop})};
+  const index=new QuestionIndex('/c/a');
+  index.nodes.set('q6',node);
+  const nav=createNavigator(index,{scan(){},onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(await nav.travel('q6'),true);
+  assert.equal(node.getBoundingClientRect().top,80);
+});

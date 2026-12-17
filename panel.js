@@ -55,6 +55,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  let marked;
  const controls=new Map();
  function track(){
+   if(lockedActive!==undefined){const ln=index.nodes.get(lockedActive);const lt=ln?.isConnected?ln.getBoundingClientRect().top:NaN;if(!Number.isFinite(lt)||lt<-150||lt>=innerHeight)lockedActive=undefined}
    index.active=lockedActive!==undefined?lockedActive:ChatNavTravel.trackPosition(index);
    if(marked===index.active)return;
    for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
@@ -63,7 +64,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  const back=$('#back'), historyStack=[];
  let epoch=0,cacheTimer,hydrating=false;
- const cache=(op,rows)=>chrome.runtime?.sendMessage?.({type:'index',path:index.path,op,rows})?.catch(()=>[]);
+ const cache=(op,rows)=>{try{const p=chrome.runtime?.sendMessage?.({type:'index',path:index.path,op,rows});return p?.catch?p.catch(()=>[]):Promise.resolve([])}catch{return Promise.resolve([])}};
  function persist(){
    if(hydrating||!index.rows.length)return;
    clearTimeout(cacheTimer);
