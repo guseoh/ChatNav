@@ -119,13 +119,50 @@ const ChatNavTravel=(()=>{
      return document.scrollingElement||document.documentElement;
    }
    // A turn wrapper can survive while its message bubble is virtualized.
+   // API rows carry no conversation-turn number until they mount. User and assistant turns
+   // alternate, so when the nearest numbered rows on both sides are exactly two apart per row,
+   // the missing number is implied.
+   function orderOf(i){
+     const rows=index.rows,own=rows[i]?.order;
+     if(Number.isSafeInteger(own))return own;
+     let lo=-1,hi=-1;
+     for(let j=i-1;j>=0;j--)if(Number.isSafeInteger(rows[j].order)){lo=j;break}
+     for(let j=i+1;j<rows.length;j++)if(Number.isSafeInteger(rows[j].order)){hi=j;break}
+     if(lo<0||hi<0)return undefined;
+     const step=(rows[hi].order-rows[lo].order)/(hi-lo);
+     return step===2?rows[lo].order+2*(i-lo):undefined;
+   }
+   // A weaker guess for the search only: extrapolate by two per question from the nearest numbered
+   // row, preferring a side whose two nearest numbered rows confirm that step. A wrong guess just
+   // lands near other questions, which the search then reads.
+   function guessAnchor(t){
+     const rows=index.rows;
+     if(typeof document==='undefined'||typeof document.querySelector!=='function')return null;
+     const known=[];
+     for(let j=t-1;j>=0&&known.length<2;j--)if(Number.isSafeInteger(rows[j].order))known.push(j);
+     let guess;
+     if(known.length===2&&rows[known[0]].order-rows[known[1]].order===2*(known[0]-known[1]))guess=rows[known[0]].order+2*(t-known[0]);
+     if(guess===undefined){
+       known.length=0;
+       for(let j=t+1;j<rows.length&&known.length<2;j++)if(Number.isSafeInteger(rows[j].order))known.push(j);
+       if(known.length===2&&rows[known[1]].order-rows[known[0]].order===2*(known[1]-known[0]))guess=rows[known[0]].order-2*(known[0]-t);
+     }
+     if(guess===undefined){
+       const below=rows.findIndex((r,j)=>j>t&&Number.isSafeInteger(r.order));
+       let above=-1;for(let j=t-1;j>=0;j--)if(Number.isSafeInteger(rows[j].order)){above=j;break}
+       if(above>=0)guess=rows[above].order+2*(t-above);
+       else if(below>=0)guess=rows[below].order-2*(below-t);
+     }
+     if(!Number.isSafeInteger(guess)||guess<0)return null;
+     return document.querySelector('[data-testid="conversation-turn-'+guess+'"]');
+   }
    function anchorFor(id){
      if(typeof id!=='string'||!globalThis.CSS?.escape)return null;
      const keys=(typeof index.aliasesOf==='function'?index.aliasesOf(id):[id]).filter(k=>typeof k==='string'&&k);
      const selector=keys.map(k=>{const key=CSS.escape(k);return '[data-message-id="'+key+'"],[data-turn-key="'+key+'"],[data-turn-id="'+key+'"]'}).join(',');
      const wrapper=selector&&document.querySelector(selector);
      if(wrapper)return wrapper;
-     const order=index.rows.find(row=>row.id===id)?.order;
+     const order=orderOf(index.rows.findIndex(row=>row.id===id));
      if(!Number.isSafeInteger(order))return null;
      return document.querySelector('[data-testid="conversation-turn-'+order+'"]');
    }
@@ -207,12 +244,13 @@ const ChatNavTravel=(()=>{
    // Which way is the target, judged from the conversation-turn numbers on screen?
    function turnDirection(targetIdx,el){
      const rows=index.rows;
-     const own=rows[targetIdx]?.order;
+     const own=orderOf(targetIdx);
      let lo=-Infinity,hi=Infinity;
      if(Number.isSafeInteger(own)){lo=hi=own}
      else{
-       for(let i=targetIdx-1;i>=0;i--)if(Number.isSafeInteger(rows[i].order)){lo=rows[i].order;break}
-       for(let i=targetIdx+1;i<rows.length;i++)if(Number.isSafeInteger(rows[i].order)){hi=rows[i].order;break}
+       // Turn numbers rise by at least one per question, which narrows the range.
+       for(let i=targetIdx-1;i>=0;i--)if(Number.isSafeInteger(rows[i].order)){lo=rows[i].order+(targetIdx-i);break}
+       for(let i=targetIdx+1;i<rows.length;i++)if(Number.isSafeInteger(rows[i].order)){hi=rows[i].order-(i-targetIdx);break}
      }
      if(lo===-Infinity&&hi===Infinity)return 0;
      if(typeof document==='undefined'||typeof document.querySelectorAll!=='function')return 0;
@@ -229,8 +267,8 @@ const ChatNavTravel=(()=>{
      }
      if(min===Infinity)return 0;
      if(Number.isSafeInteger(own))return own<min?-1:own>max?1:0;
-     if(max<=lo)return 1;
-     if(min>=hi)return -1;
+     if(max<lo)return 1;
+     if(min>hi)return -1;
      return 0;
    }
    // No indexed question is mounted (e.g. landed inside a long answer): look a little up, then down.
@@ -248,6 +286,42 @@ const ChatNavTravel=(()=>{
      }
      return 'none';
    }
+   // Where should row t sit? Use its own cached offset if any, else interpolate between the nearest
+   // rows whose offsets are known (rescaled to the current height), falling back to list position.
+   function offsetAt(i,H){
+     const id=index.rows[i]?.id,o=index.offsets.get(id);
+     if(!Number.isFinite(o))return NaN;
+     const h=index.offsetHeights?.get(id);
+     return Number.isFinite(h)&&h>0?o*H/h:o;
+   }
+   function estimateFor(t,el,reverse){
+     const H=el.scrollHeight||0,max=Math.max(0,H-(el.clientHeight||0)),n=index.rows.length;
+     const clamp=y=>Math.max(0,Math.min(max,Math.round(y)));
+     const own=reverse?NaN:offsetAt(t,H);
+     if(Number.isFinite(own))return clamp(own);
+     if(n<2)return 0;
+     if(reverse)return clamp((max*t)/(n-1));
+     let lo={i:0,y:0},hi={i:n,y:max};
+     for(let i=t-1;i>=0;i--){const y=offsetAt(i,H);if(Number.isFinite(y)){lo={i,y};break}}
+     for(let i=t+1;i<n;i++){const y=offsetAt(i,H);if(Number.isFinite(y)){hi={i,y};break}}
+     if(t<=lo.i)return clamp(lo.y);
+     // Interpolating can land inside a long answer where no question is mounted and only a slow
+     // probe helps. A nearby earlier question is safer: each step from it skips one whole turn.
+     if(t-lo.i<=3)return clamp(lo.y);
+     if(hi.y<=lo.y)return clamp(lo.y);
+     return clamp(lo.y+(hi.y-lo.y)*(t-lo.i)/(hi.i-lo.i));
+   }
+   // Nothing is mounted where we stand: the scroll edges and known neighbour offsets still say which way.
+   function knownSide(t,el,reverse){
+     const {max,y}=logical(el,reverse);
+     if(max>0&&y>=max-2)return -1;
+     if(y<=2)return 1;
+     if(reverse)return 0;
+     const H=el.scrollHeight||0;
+     for(let i=t-1;i>=0;i--){const v=offsetAt(i,H);if(Number.isFinite(v)){if(y<v-2)return 1;break}}
+     for(let i=t+1;i<index.rows.length;i++){const v=offsetAt(i,H);if(Number.isFinite(v)){if(y>v+2)return -1;break}}
+     return 0;
+   }
    const dirFor=(targetIdx,b)=>b.last<0?0:(targetIdx<b.first?-1:targetIdx>b.last?1:0);
    async function seekToRow(id,el,reverse,valid,wait,diag){
      const targetIdx=index.rows.findIndex(r=>r.id===id);
@@ -257,9 +331,12 @@ const ChatNavTravel=(()=>{
      if(initMax<=0)return false;
      let bounds=mountedBounds();
      let dir=dirFor(targetIdx,bounds);
-     const farAway=bounds.last<0||(dir<0&&bounds.first-targetIdx>=3)||(dir>0&&targetIdx-bounds.last>=3);
+     const known=!reverse&&Number.isFinite(index.offsets.get(id));
+     const farAway=known||bounds.last<0||(dir<0&&bounds.first-targetIdx>=3)||(dir>0&&targetIdx-bounds.last>=3);
      if(farAway&&index.rows.length>1){
-       const est=Math.round((initMax*targetIdx)/(index.rows.length-1));
+       const near=anchorFor(id)||guessAnchor(targetIdx);
+       const est=near?.isConnected&&!reverse?Math.max(0,Math.min(initMax,Math.round(el.scrollTop+near.getBoundingClientRect().top-topEdge(el)))):estimateFor(targetIdx,el,reverse);
+       if(diag)diag.est=est;
        el.scrollTo({top:reverse?est-initMax:est,behavior:'instant'});
        const r=await mountWithin(id,0,valid,wait,targetIdx===0||targetIdx===index.rows.length-1?220:160);
        if(r==='cancelled')return false;
@@ -269,7 +346,7 @@ const ChatNavTravel=(()=>{
      }
      if(bounds.last<0){
        // Do not guess a direction from the list position; read where we are first.
-       dir=turnDirection(targetIdx,el);
+       dir=turnDirection(targetIdx,el)||knownSide(targetIdx,el,reverse);
        if(!dir){
          const r=await probe(id,el,reverse,valid,wait);
          if(r==='cancelled')return false;
@@ -402,7 +479,8 @@ const ChatNavTravel=(()=>{
            const savedH=index.offsetHeights?.get(id);
            if(!fromAnchor&&Number.isFinite(cachedHint)&&Number.isFinite(savedH)&&savedH>0&&Number.isFinite(el.scrollHeight)&&el.scrollHeight>0){
              const ratioDiff=Math.abs(el.scrollHeight-savedH)/savedH;
-             if(ratioDiff>0.10){index.offsets.delete(id);index.offsetHeights.delete(id);cachedHint=undefined}
+             // Too stale to land on directly; keep it so seekToRow can rescale it into an estimate.
+             if(ratioDiff>0.10)cachedHint=undefined;
            }
            const hint=fromAnchor?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):cachedHint;
            if(Number.isFinite(hint)){

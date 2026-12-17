@@ -295,10 +295,10 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
      const origin=container===document.scrollingElement?0:container.getBoundingClientRect?.().top||0;
      for(const {id,node} of fresh){
        const top=node.getBoundingClientRect().top;
-       if((top>=origin-200&&top<=innerHeight+200)||!index.offsets.has(id)){
-         index.offsets.set(id,container.scrollTop+top-Math.max(80,origin+16));
-         index.offsetHeights?.set(id,container.scrollHeight);
-       }
+       // Every mounted question is measured exactly, so remember all of them: they anchor the
+       // estimate for questions that are not mounted.
+       index.offsets.set(id,container.scrollTop+top-Math.max(80,origin+16));
+       index.offsetHeights?.set(id,container.scrollHeight);
      }
    }
    if(dirty)persist();

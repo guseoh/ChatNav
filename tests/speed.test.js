@@ -47,3 +47,40 @@ test('post-landing correction leaves a user scroll alone',async()=>{
  await new Promise(r=>setTimeout(r,500));
  assert.equal(s.sc.scrollTop,1320);
 });
+// A virtualized thread: a question's bubble exists only while it is within 1500px of the view.
+function virtual({questions,scrollHeight=20000}){
+ global.location={pathname:'/c/x'};
+ global.getComputedStyle=()=>({overflowY:'auto'});
+ global.CSS={escape:s=>s};
+ const sc={scrollTop:0,isConnected:true,clientHeight:600,scrollHeight,
+  getBoundingClientRect:()=>({top:0,bottom:600}),
+  scrollTo({top}){this.scrollTop=Math.max(0,Math.min(this.scrollHeight-this.clientHeight,top))},
+  scrollBy({top}){this.scrollTo({top:this.scrollTop+top})}};
+ const near=at=>Math.abs(at-sc.scrollTop)<1500;
+ const nodes=new Map(),turns=new Map();
+ for(const q of questions){
+  nodes.set(q.id,{parentElement:sc,get isConnected(){return near(q.at)},getBoundingClientRect:()=>({top:q.at-sc.scrollTop,bottom:q.at+40-sc.scrollTop})});
+  if(q.turn!==undefined)turns.set('conversation-turn-'+q.turn,{isConnected:true,parentElement:sc,getBoundingClientRect:()=>({top:q.at-sc.scrollTop,bottom:q.at+40-sc.scrollTop})});
+ }
+ global.document={scrollingElement:{},querySelector:s=>{const m=/data-testid="([^"]+)"/.exec(s);return m?turns.get(m[1])||null:/data-message-id|data-turn/.test(s)?null:sc},querySelectorAll:()=>[]};
+ const index={path:location.pathname,nodes,offsets:new Map(),offsetHeights:new Map(),
+  rows:questions.map(({id,order})=>({id,order}))};
+ const nav=createNavigator(index,{scan(){},onStart(){},beforeLand(){},onLand(){},report(){}});
+ return {nav,sc,index};
+}
+test('an API row between numbered rows is reached through its implied turn number',async()=>{
+ // Rows from the API list have no turn number; neighbours 3 and 7 imply 5 for the middle one.
+ const {nav,sc}=virtual({questions:[
+  {id:'a',at:200,order:3,turn:3},{id:'x',at:16080,turn:5},{id:'b',at:19000,order:7,turn:7}]});
+ const {r,ms}=await timed(()=>nav.travel('x'));
+ assert.equal(r,true);assert.equal(sc.scrollTop,16000);
+ assert.ok(ms<200,'landed in '+ms+'ms');
+});
+test('a stale cached offset is rescaled into the estimate instead of dropped',async()=>{
+ // Saved at height 16000; the thread is now 20000 tall, so 12800 maps to 16000.
+ const {nav,sc,index}=virtual({questions:[{id:'a',at:200},{id:'x',at:16080},{id:'b',at:19000}]});
+ index.offsets.set('x',12800);index.offsetHeights.set('x',16000);
+ const {r,ms}=await timed(()=>nav.travel('x'));
+ assert.equal(r,true);assert.equal(sc.scrollTop,16000);
+ assert.ok(ms<250,'landed in '+ms+'ms');
+});
