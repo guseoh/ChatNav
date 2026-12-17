@@ -261,3 +261,42 @@ test('travel re-aligns if virtualizer shifts layout after initial alignment',asy
   assert.equal(await nav.travel('q6'),true);
   assert.equal(node.getBoundingClientRect().top,80);
 });
+
+test('seekToRow bisects without ping-ponging over a tiny turn next to a 14617px turn',async()=>{
+  global.location={pathname:'/c/a'};
+  global.getComputedStyle=()=>({overflowY:'auto'});
+  const sc={
+    scrollTop:15000,isConnected:true,clientHeight:869,scrollHeight:40000,
+    getBoundingClientRect:()=>({top:0,bottom:869}),
+    scrollTo({top}){this.scrollTop=Math.max(0,Math.min(39131,top))},
+    scrollBy({top}){this.scrollTop=Math.max(0,Math.min(39131,this.scrollTop+top))}
+  };
+  global.document={querySelector:()=>sc,scrollingElement:sc};
+  const index=new QuestionIndex('/c/a');
+  const turns=[
+    {id:'t1',y:15000,h:14617},
+    {id:'t2',y:29620,h:120},
+    {id:'t3',y:29750,h:8000}
+  ];
+  index.rows=turns.map(t=>({id:t.id,text:t.id}));
+  const makeNode=t=>{
+    const wrap={isConnected:true,getBoundingClientRect:()=>({top:t.y-sc.scrollTop,bottom:t.y+t.h-sc.scrollTop})};
+    return {isConnected:true,parentElement:sc,closest:()=>wrap,getBoundingClientRect:()=>({top:t.y-sc.scrollTop,bottom:t.y+40-sc.scrollTop})};
+  };
+  const refresh=()=>{
+    index.nodes.clear();index.mounted=[];
+    for(const t of turns){
+      // Tight virtualization window: only mounts turns intersecting the central 400px band
+      const top=t.y-sc.scrollTop,bottom=t.y+t.h-sc.scrollTop;
+      if(bottom>=0&&top<=400){
+        const n=makeNode(t);
+        index.nodes.set(t.id,n);
+        index.mounted.push([t.id,n]);
+      }
+    }
+  };
+  refresh();
+  const nav=createNavigator(index,{scan:refresh,onStart(){},report(){},beforeLand(){},onLand(){}});
+  assert.equal(await nav.travel('t2'),true);
+  assert.equal(index.nodes.get('t2').getBoundingClientRect().top,80);
+});
