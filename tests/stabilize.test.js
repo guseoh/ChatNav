@@ -300,3 +300,109 @@ test('seekToRow bisects without ping-ponging over a tiny turn next to a 14617px 
   assert.equal(await nav.travel('t2'),true);
   assert.equal(index.nodes.get('t2').getBoundingClientRect().top,80);
 });
+
+test('seekToRow finds target even when virtualizer scrollHeight fluctuates 5x across scroll positions', async () => {
+  // Simulates ChatGPT virtualizer where scrollHeight collapses from 31295 to 6741 depending on mounted turns
+  // and target q6 (idx 6) is only mounted around ratio ~0.25 of current scrollHeight.
+  const rows = Array.from({length: 12}, (_, i) => ({id: 'q' + i, text: 'question ' + i}));
+  let ratio = 1.0; // starts at bottom (q11)
+  const heightFor = (r) => {
+    if (r < 0.15) return 31295;
+    if (r < 0.40) return 17786;
+    if (r < 0.65) return 20790;
+    if (r < 0.90) return 6741;
+    return 24844;
+  };
+  let scrollHeight = heightFor(ratio);
+  const clientHeight = 869;
+  let scrollTop = scrollHeight - clientHeight;
+
+  const scroller = {
+    isConnected: true,
+    get scrollHeight() { return scrollHeight; },
+    clientHeight,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v) {
+      const max = Math.max(0, scrollHeight - clientHeight);
+      scrollTop = Math.max(0, Math.min(max, v));
+    },
+    getBoundingClientRect: () => ({top: 0, bottom: clientHeight, height: clientHeight}),
+    scrollTo({top}) {
+      const curMax = Math.max(1, scrollHeight - clientHeight);
+      const nextRatio = Math.max(0, Math.min(1, top / curMax));
+      ratio = nextRatio;
+      scrollHeight = heightFor(ratio);
+      const newMax = Math.max(0, scrollHeight - clientHeight);
+      scrollTop = Math.round(ratio * newMax);
+    },
+    scrollBy({top}) {
+      this.scrollTo({top: scrollTop + top});
+    },
+  };
+
+  // Map ratio to mounted turn index (monotonic in conversation order even as scrollHeight swings 5x).
+  const activeIdx = () => Math.min(11, Math.max(0, Math.floor(ratio * 12)));
+  const mkNode = (idx) => ({
+    isConnected: true,
+    parentElement: scroller,
+    closest: () => null,
+    getBoundingClientRect: () => {
+      const cur = activeIdx();
+      // Give q6 a 14617px height when mounted at its own ratio.
+      if (idx === cur) return {top: 28, bottom: idx === 6 ? 14645 : 628, height: idx === 6 ? 14617 : 600};
+      return {top: (idx - cur) * 800, bottom: (idx - cur) * 800 + 600, height: 600};
+    },
+  });
+
+  const index = {
+    path: '/c/test-fluctuate',
+    rows: [...rows],
+    nodes: new Map(),
+    mounted: [],
+    offsets: new Map(),
+    scroller,
+  };
+  const scan = () => {
+    const cur = activeIdx();
+    const n = mkNode(cur);
+    index.mounted = [['q' + cur, n]];
+    index.nodes = new Map(index.mounted);
+  };
+  scan();
+
+  const origDoc = global.document;
+  const origWin = global.window;
+  const origLoc = global.location;
+  const origGCS = global.getComputedStyle;
+  const origIH = global.innerHeight;
+  global.document = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollingElement: scroller,
+    documentElement: scroller,
+  };
+  global.window = {innerHeight: clientHeight};
+  global.innerHeight = clientHeight;
+  global.location = {pathname: '/c/test-fluctuate'};
+  global.getComputedStyle = () => ({overflowY: 'auto', flexDirection: 'column', position: 'static'});
+
+  let landed = null;
+  try {
+    const nav = createNavigator(index, {
+      scan,
+      onStart: () => {},
+      report: () => {},
+      beforeLand: () => {},
+      onLand: (id) => { landed = id; },
+    });
+    const ok = await nav.travel('q6');
+    assert.equal(ok, true, 'must find and land on q6 despite 5x scrollHeight swings');
+    assert.equal(landed, 'q6');
+  } finally {
+    global.document = origDoc;
+    global.window = origWin;
+    global.location = origLoc;
+    global.getComputedStyle = origGCS;
+    global.innerHeight = origIH;
+  }
+});
