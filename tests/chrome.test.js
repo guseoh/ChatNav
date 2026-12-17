@@ -57,7 +57,8 @@ test('Chrome: seven real panel clicks after answer growth and delayed remounts',
  </script>`;
  const file=path.join(tmp,'test.html');
  fs.writeFileSync(file,html);
- const dom=execFileSync(chrome,['--headless','--disable-gpu','--user-data-dir='+tmp,'--virtual-time-budget=11500','--dump-dom','file://'+file],{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']});
+ // CI runners can take tens of seconds just to start headless Chrome; the page itself runs on virtual time.
+ const dom=execFileSync(chrome,['--headless','--disable-gpu','--user-data-dir='+tmp,'--virtual-time-budget=11500','--dump-dom','file://'+file],{encoding:'utf8',timeout:90000,stdio:['ignore','pipe','pipe']});
  const result=dom.match(/<output>(.*?)<\/output>/)?.[1];
  console.log('Panel result',result);
  assert.equal(result,'3:ok,6:ok,1:ok,7:ok,2:ok,5:ok,4:ok');
