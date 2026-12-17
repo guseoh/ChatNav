@@ -406,3 +406,324 @@ test('seekToRow finds target even when virtualizer scrollHeight fluctuates 5x ac
     global.innerHeight = origIH;
   }
 });
+
+test('seekToRow crosses a 100000px multi-turn conversation without running out of steps', async () => {
+  // 10 turns, each 10,000px tall (total 100,000px), starting at bottom q9, jumping to q0.
+  const rows = Array.from({length: 10}, (_, i) => ({id: 't' + i, text: 'turn ' + i}));
+  const turnH = 10000;
+  const scrollHeight = rows.length * turnH;
+  const clientHeight = 869;
+  let scrollTop = scrollHeight - clientHeight;
+
+  const scroller = {
+    isConnected: true,
+    scrollHeight,
+    clientHeight,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v) { scrollTop = Math.max(0, Math.min(scrollHeight - clientHeight, v)); },
+    getBoundingClientRect: () => ({top: 0, bottom: clientHeight, height: clientHeight}),
+    scrollTo({top}) { scrollTop = Math.max(0, Math.min(scrollHeight - clientHeight, top)); },
+    scrollBy({top}) { this.scrollTo({top: scrollTop + top}); },
+  };
+
+  const makeNode = (idx) => ({
+    isConnected: true,
+    parentElement: scroller,
+    closest: () => null,
+    getBoundingClientRect: () => {
+      const top = idx * turnH - scrollTop;
+      return {top, bottom: top + turnH, height: turnH};
+    },
+  });
+
+  const index = {
+    path: '/c/test-100k',
+    rows: [...rows],
+    nodes: new Map(),
+    mounted: [],
+    offsets: new Map([['t1', 88000]]), // stale cached offset from a different scrollHeight!
+    scroller,
+  };
+  const scan = () => {
+    const cur = Math.min(9, Math.max(0, Math.floor(scrollTop / turnH)));
+    const n = makeNode(cur);
+    index.mounted = [['t' + cur, n]];
+    index.nodes = new Map(index.mounted);
+  };
+  scan();
+
+  const origDoc = global.document;
+  const origWin = global.window;
+  const origLoc = global.location;
+  const origGCS = global.getComputedStyle;
+  const origIH = global.innerHeight;
+  global.document = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollingElement: scroller,
+    documentElement: scroller,
+  };
+  global.window = {innerHeight: clientHeight};
+  global.innerHeight = clientHeight;
+  global.location = {pathname: '/c/test-100k'};
+  global.getComputedStyle = () => ({overflowY: 'auto', flexDirection: 'column', position: 'static'});
+
+  let landed = null;
+  try {
+    const nav = createNavigator(index, {
+      scan,
+      onStart: () => {},
+      report: () => {},
+      beforeLand: () => {},
+      onLand: (id) => { landed = id; },
+    });
+    const ok = await nav.travel('t1');
+    assert.equal(ok, true, 'must evict stale offset and reach t1 across 100,000px thread');
+    assert.equal(landed, 't1');
+  } finally {
+    global.document = origDoc;
+    global.window = origWin;
+    global.location = origLoc;
+    global.getComputedStyle = origGCS;
+    global.innerHeight = origIH;
+  }
+});
+
+test('failed jump evicts stale offset and re-scans after rollback', async () => {
+  const rows = [{id: 'a', text: 'A'}, {id: 'b', text: 'B'}];
+  let scrollTop = 500;
+  const scroller = {
+    isConnected: true,
+    scrollHeight: 5000,
+    clientHeight: 800,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v) { scrollTop = Math.max(0, Math.min(4200, v)); },
+    getBoundingClientRect: () => ({top: 0, bottom: 800, height: 800}),
+    scrollTo({top}) { scrollTop = Math.max(0, Math.min(4200, top)); },
+    scrollBy({top}) { this.scrollTo({top: scrollTop + top}); },
+  };
+  const nodeA = {
+    isConnected: true,
+    parentElement: scroller,
+    closest: () => null,
+    getBoundingClientRect: () => ({top: 40, bottom: 200, height: 160}),
+  };
+  const index = {
+    path: '/c/test-rollback',
+    rows: [...rows],
+    nodes: new Map([['a', nodeA]]),
+    mounted: [['a', nodeA]],
+    offsets: new Map([['b', 3000]]),
+    scroller,
+  };
+  let scanCalls = 0;
+  const scan = () => {
+    scanCalls++;
+    index.mounted = [['a', nodeA]];
+    index.nodes = new Map([['a', nodeA]]);
+  };
+
+  const origDoc = global.document;
+  const origWin = global.window;
+  const origLoc = global.location;
+  const origGCS = global.getComputedStyle;
+  const origIH = global.innerHeight;
+  global.document = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollingElement: scroller,
+    documentElement: scroller,
+  };
+  global.window = {innerHeight: 800};
+  global.innerHeight = 800;
+  global.location = {pathname: '/c/test-rollback'};
+  global.getComputedStyle = () => ({overflowY: 'auto', flexDirection: 'column', position: 'static'});
+
+  try {
+    const nav = createNavigator(index, {
+      scan,
+      onStart: () => {},
+      report: () => {},
+      beforeLand: () => {},
+      onLand: () => {},
+    });
+    const ok = await nav.travel('b');
+    assert.equal(ok, false);
+    assert.equal(index.offsets.has('b'), false, 'stale offset for failed target must be deleted');
+    assert.equal(scrollTop, 500, 'scrollTop must roll back to start');
+    const callsAtEnd = scanCalls;
+    await new Promise(r => setTimeout(r, 230));
+    assert.ok(scanCalls > callsAtEnd, 'must re-scan after rollback to restore index state');
+  } finally {
+    global.document = origDoc;
+    global.window = origWin;
+    global.location = origLoc;
+    global.getComputedStyle = origGCS;
+    global.innerHeight = origIH;
+  }
+});
+
+test('extract ignores assistant data-message-id inside turn wrapper and uses data-turn-key', () => {
+  const assistantMsg = {getAttribute: k => k === 'data-message-id' ? 'assistant-msg-999' : null};
+  const turn = {
+    getAttribute: k => k === 'data-turn-key' ? 'user-turn-key-123' : null,
+    querySelector: sel => sel === '[data-message-id]' ? assistantMsg : null,
+  };
+  const userNode = {
+    parentElement: null,
+    closest: sel => sel.includes('data-turn-key') ? turn : null,
+    getAttribute: () => null,
+    querySelector: () => null,
+    matches: () => false,
+    textContent: '실제 유저 질문',
+  };
+  const root = {querySelectorAll: () => [userNode]};
+  const rows = extract(root);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'user-turn-key-123');
+});
+
+test('travel discards cached offset immediately when scrollHeight drifted over 25%', async () => {
+  const rows = [{id: 'q0', text: 'Q0'}, {id: 'q1', text: 'Q1'}];
+  let scrollTop = 4000;
+  const scroller = {
+    isConnected: true,
+    scrollHeight: 50000, // grew >25% from saved height 10000
+    clientHeight: 800,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v) { scrollTop = Math.max(0, Math.min(49200, v)); },
+    getBoundingClientRect: () => ({top: 0, bottom: 800, height: 800}),
+    scrollTo({top}) { scrollTop = Math.max(0, Math.min(49200, top)); },
+    scrollBy({top}) { this.scrollTo({top: scrollTop + top}); },
+  };
+  const node0 = {
+    isConnected: true,
+    parentElement: scroller,
+    closest: () => null,
+    getBoundingClientRect: () => ({top: 28, bottom: 200, height: 172}),
+  };
+  const node1 = {
+    isConnected: true,
+    parentElement: scroller,
+    closest: () => null,
+    getBoundingClientRect: () => ({top: 40, bottom: 200, height: 160}),
+  };
+  const index = {
+    path: '/c/test-drift',
+    rows: [...rows],
+    nodes: new Map([['q1', node1]]),
+    mounted: [['q1', node1]],
+    offsets: new Map([['q0', 100]]),
+    offsetHeights: new Map([['q0', 10000]]),
+    scroller,
+  };
+  const jumps = [];
+  const origScrollTo = scroller.scrollTo.bind(scroller);
+  scroller.scrollTo = (arg) => { jumps.push(arg.top); origScrollTo(arg); };
+  const scan = () => {
+    if (scrollTop < 1000) {
+      index.mounted = [['q0', node0]];
+      index.nodes = new Map(index.mounted);
+    }
+  };
+
+  const origDoc = global.document;
+  const origWin = global.window;
+  const origLoc = global.location;
+  const origGCS = global.getComputedStyle;
+  const origIH = global.innerHeight;
+  global.document = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollingElement: scroller,
+    documentElement: scroller,
+  };
+  global.window = {innerHeight: 800};
+  global.innerHeight = 800;
+  global.location = {pathname: '/c/test-drift'};
+  global.getComputedStyle = () => ({overflowY: 'auto', flexDirection: 'column', position: 'static'});
+
+  try {
+    const nav = createNavigator(index, {
+      scan,
+      onStart: () => {},
+      report: () => {},
+      beforeLand: () => {},
+      onLand: () => {},
+    });
+    const ok = await nav.travel('q0');
+    assert.equal(ok, true);
+    assert.equal(jumps[0] !== 100, true, 'must skip stale offset 100 when scrollHeight drifted >25%');
+  } finally {
+    global.document = origDoc;
+    global.window = origWin;
+    global.location = origLoc;
+    global.getComputedStyle = origGCS;
+    global.innerHeight = origIH;
+  }
+});
+
+test('seekToRow aborts cleanly when scroll anchoring locks scrollTop mid-page', async () => {
+  const rows = Array.from({length: 6}, (_, i) => ({id: 'm' + i, text: 'M' + i}));
+  let scrollTop = 2500;
+  let calls = 0;
+  const scroller = {
+    isConnected: true,
+    scrollHeight: 10000,
+    clientHeight: 800,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v) { scrollTop = 2500; }, // locked mid-page by scroll anchoring
+    getBoundingClientRect: () => ({top: 0, bottom: 800, height: 800}),
+    scrollTo() { calls++; scrollTop = 2500; },
+    scrollBy() { calls++; scrollTop = 2500; },
+  };
+  const node5 = {
+    isConnected: true,
+    parentElement: scroller,
+    closest: () => null,
+    getBoundingClientRect: () => ({top: 40, bottom: 200, height: 160}),
+  };
+  const index = {
+    path: '/c/test-anchored',
+    rows: [...rows],
+    nodes: new Map([['m5', node5]]),
+    mounted: [['m5', node5]],
+    offsets: new Map(),
+    scroller,
+  };
+
+  const origDoc = global.document;
+  const origWin = global.window;
+  const origLoc = global.location;
+  const origGCS = global.getComputedStyle;
+  const origIH = global.innerHeight;
+  global.document = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollingElement: scroller,
+    documentElement: scroller,
+  };
+  global.window = {innerHeight: 800};
+  global.innerHeight = 800;
+  global.location = {pathname: '/c/test-anchored'};
+  global.getComputedStyle = () => ({overflowY: 'auto', flexDirection: 'column', position: 'static'});
+
+  try {
+    const nav = createNavigator(index, {
+      scan: () => {},
+      onStart: () => {},
+      report: () => {},
+      beforeLand: () => {},
+      onLand: () => {},
+    });
+    const ok = await nav.travel('m0');
+    assert.equal(ok, false);
+    assert.ok(calls < 15, 'must exit early via noProgress instead of burning 200 steps, got ' + calls);
+  } finally {
+    global.document = origDoc;
+    global.window = origWin;
+    global.location = origLoc;
+    global.getComputedStyle = origGCS;
+    global.innerHeight = origIH;
+  }
+});

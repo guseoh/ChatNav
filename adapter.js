@@ -12,7 +12,8 @@ const ChatNavAdapter = (() => {
       const bubble=author.querySelector('[data-user-message-bubble]')||author;
       const msgNode=author.getAttribute('data-message-id')?author:
         bubble.getAttribute('data-message-id')?bubble:
-        turn.querySelector?.('[data-message-id]');
+        author.querySelector?.('[data-message-id]')||
+        turn.querySelector?.('[data-message-author-role="user"][data-message-id]');
       const id = msgNode?.getAttribute('data-message-id') ||
         turn.getAttribute('data-turn-key') || turn.getAttribute('data-turn-id') || turn.getAttribute('data-testid') || bubble;
       const content = bubble.querySelector('.whitespace-pre-wrap') || bubble;
@@ -105,6 +106,7 @@ const ChatNavAdapter = (() => {
       this.nodes = new Map();
       this.mounted=[];
       this.offsets = new Map();
+      this.offsetHeights = new Map();
       this.active = undefined;
       this.scroller = null;
       this.lastY = undefined;

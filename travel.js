@@ -156,8 +156,9 @@ const ChatNavTravel=(()=>{
      }
      return dir*base;
    }
-   async function seekToRow(id,el,reverse,valid,wait){
+   async function seekToRow(id,el,reverse,valid,wait,diag){
      const targetIdx=index.rows.findIndex(r=>r.id===id);
+     if(diag){diag.targetIdx=targetIdx;diag.rows=index.rows.length;diag.steps=0}
      if(targetIdx<0)return false;
      const initMax=Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0));
      if(initMax<=0)return false;
@@ -167,7 +168,7 @@ const ChatNavTravel=(()=>{
      if(farAway&&index.rows.length>1){
        const est=Math.round((initMax*targetIdx)/(index.rows.length-1));
        el.scrollTo({top:reverse?est-initMax:est,behavior:'instant'});
-       await wait(160);
+       await wait(targetIdx===0||targetIdx===index.rows.length-1?220:160);
        if(!valid())return false;
        scan();
        if(index.nodes.get(id)?.isConnected)return true;
@@ -175,10 +176,13 @@ const ChatNavTravel=(()=>{
        dir=bounds.last<0?0:(targetIdx<bounds.first?-1:targetIdx>bounds.last?1:0);
      }
      if(!dir)dir=targetIdx<(index.rows.length/2)?-1:1;
-     let prevDir=0,flips=0,stuck=0,edgeReversals=0;
-     for(let step=0;step<120&&valid();step++){
+     let prevDir=0,flips=0,stuck=0,edgeReversals=0,anchorTries=0;
+     let lastY=NaN,lastBoundsKey='',noProgress=0;
+     for(let step=0;step<200&&valid();step++){
+       if(diag)diag.steps=step+1;
        const a=anchorFor(id);
-       if(a?.isConnected&&!index.nodes.get(id)?.isConnected){
+       if(a?.isConnected&&!index.nodes.get(id)?.isConnected&&anchorTries<2){
+         anchorTries++;
          const hint=el.scrollTop+a.getBoundingClientRect().top-topEdge(el);
          el.scrollTo({top:hint,behavior:'instant'});
          await wait(160);
@@ -188,19 +192,29 @@ const ChatNavTravel=(()=>{
        }
        const {max:curMax,y}=logical(el,reverse);
        bounds=mountedBounds();
+       if(diag)diag.bounds=[bounds.first,bounds.last];
+       const boundsKey=bounds.first+':'+bounds.last;
+       if(Number.isFinite(lastY)&&Math.abs(y-lastY)<4&&boundsKey===lastBoundsKey){
+         if(++noProgress>=5)break;
+       }else{
+         noProgress=0;
+       }
+       lastY=y;lastBoundsKey=boundsKey;
        let curDir=0;
        if(bounds.last>=0){
          if(targetIdx<bounds.first)curDir=-1;
          else if(targetIdx>bounds.last)curDir=1;
        }
        if(curDir){
-         if(prevDir&&curDir!==prevDir)flips++;
+         const gapNow=curDir<0?bounds.first-targetIdx:targetIdx-bounds.last;
+         if(gapNow>=3)flips=0;
+         else if(prevDir&&curDir!==prevDir)flips++;
          prevDir=curDir;
          dir=curDir;
        }
        const goal=dir<0?0:curMax;
        if(Math.abs(y-goal)<2){
-         if(++stuck>=3){
+         if(++stuck>=4){
            if(edgeReversals<1){
              edgeReversals++;
              flips=Math.max(flips,1);
@@ -211,7 +225,7 @@ const ChatNavTravel=(()=>{
              break;
            }
          }else{
-           await wait(160);
+           await wait(180);
            if(!valid())return false;
            scan(dir);
            if(index.nodes.get(id)?.isConnected)return true;
@@ -220,16 +234,18 @@ const ChatNavTravel=(()=>{
        }else{
          stuck=0;
        }
-       // Never rely on stale pixel lo/hi brackets because ChatGPT's virtualizer changes scrollHeight 5x.
-       // Instead, skip tall turns conservatively until a flip occurs, then shrink step size cleanly.
-       const allowTurnSkip=flips===0;
-       const stepScale=flips===0?0.85:(flips===1?0.55:0.35);
-       const rawDelta=stepDeltaFor(dir,el,bounds,allowTurnSkip,stepScale);
+       // Keep turn-boundary skipping active whenever >=2 turns away so 100,000px threads
+       // never crawl at tiny steps; only shrink step size when flipping right next to target.
+       const gap=bounds.last<0?Infinity:(dir<0?bounds.first-targetIdx:targetIdx-bounds.last);
+       const allowTurnSkip=gap>=2||flips===0;
+       const stepScale=gap>=2?0.9:(flips===0?0.85:(flips===1?0.55:0.35));
+       const boost=noProgress>0?noProgress+1:1;
+       const rawDelta=stepDeltaFor(dir,el,bounds,allowTurnSkip,stepScale)*boost;
        const clamped=dir>0?Math.min(goal-y,rawDelta):Math.max(goal-y,rawDelta);
        const next=y+clamped;
        const moved=Math.abs(next-y);
        el.scrollTo({top:reverse?next-curMax:next,behavior:'instant'});
-       await wait(moved>(el.clientHeight||600)*1.5?160:95);
+       await wait(moved>(el.clientHeight||600)*1.5?160:75);
        if(!valid())return false;
        scan(dir);
        if(index.nodes.get(id)?.isConnected)return true;
@@ -248,13 +264,21 @@ const ChatNavTravel=(()=>{
        const valid=()=>token===generation&&index.path===location.pathname&&el.isConnected;
        const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
        let ok=false,reason='unknown';
+       const diag={};
        try{
          if(!index.nodes.get(id)?.isConnected){
-           const hint=anchorNode?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):index.offsets.get(id);
+           const fromAnchor=!!anchorNode;
+           let cachedHint=index.offsets.get(id);
+           const savedH=index.offsetHeights?.get(id);
+           if(!fromAnchor&&Number.isFinite(cachedHint)&&Number.isFinite(savedH)&&savedH>0&&Number.isFinite(el.scrollHeight)&&el.scrollHeight>0){
+             const ratioDiff=Math.abs(el.scrollHeight-savedH)/savedH;
+             if(ratioDiff>0.25){index.offsets.delete(id);index.offsetHeights.delete(id);cachedHint=undefined}
+           }
+           const hint=fromAnchor?el.scrollTop+anchorNode.getBoundingClientRect().top-topEdge(el):cachedHint;
            if(Number.isFinite(hint)){
              const dir=hint<start?-1:1;
              el.scrollTo({top:hint,behavior:'instant'});
-             const delays=typeof MutationObserver==='undefined'?[60,220]:[70,120,150,150,200,220];
+             const delays=fromAnchor?(typeof MutationObserver==='undefined'?[60,220]:[70,120,150,180]):(typeof MutationObserver==='undefined'?[60,220]:[90,160]);
              let realigned=false;
              for(const delay of delays){
                await wait(delay);
@@ -269,9 +293,10 @@ const ChatNavTravel=(()=>{
                if(!index.nodes.get(id)?.isConnected&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
                if(index.nodes.get(id)?.isConnected)break;
              }
+             if(!fromAnchor&&!index.nodes.get(id)?.isConnected){index.offsets.delete(id);index.offsetHeights?.delete(id)}
            }
            if(valid()&&!index.nodes.get(id)?.isConnected){
-             const found=await seekToRow(id,el,reverse,valid,wait);
+             const found=await seekToRow(id,el,reverse,valid,wait,diag);
              if(!found){reason='not-mounted';return false}
            }
          }
@@ -313,6 +338,7 @@ const ChatNavTravel=(()=>{
              if(++stableCount>=2){
                ok=true;
                index.offsets.set(id,el.scrollTop);
+               index.offsetHeights?.set(id,el.scrollHeight);
                onLand(id);
                return true;
              }
@@ -323,6 +349,7 @@ const ChatNavTravel=(()=>{
            if(visibleFallback){
              ok=true;
              index.offsets.set(id,el.scrollTop);
+             index.offsetHeights?.set(id,el.scrollHeight);
              onLand(id);
              return true;
            }
@@ -330,12 +357,18 @@ const ChatNavTravel=(()=>{
          }
          return false;
        }finally{
-         if(valid()&&!ok){
+         const failed=valid()&&!ok;
+         if(failed){
+           index.offsets.delete(id);
+           index.offsetHeights?.delete(id);
            if(el.scrollTop!==start)el.scrollTo({top:start,behavior:'instant'});
-           if(typeof console!=='undefined'&&console.warn)console.warn('[ChatNav] jump failed:',reason,{id,scrollTop:el.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight});
+           if(typeof console!=='undefined'&&console.warn)console.warn('[ChatNav] jump failed:',reason,{id,scrollTop:el.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,...diag});
            report('질문 위치를 확인하지 못했습니다. 전체 탐색으로 위치를 갱신해 주세요.');
          }
          if(token===generation)busy=false;
+         if(failed&&typeof setTimeout==='function'){
+           setTimeout(()=>{if(token===generation&&index.path===location.pathname&&el.isConnected)scan()},180);
+         }
        }
      }
      const cancelled=()=>token!==generation||index.path!==location.pathname||!el.isConnected;

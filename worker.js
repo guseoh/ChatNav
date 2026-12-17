@@ -18,7 +18,7 @@ async function handle(msg,tab){
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if(sender.id!==chrome.runtime.id||sender.tab?.id==null||msg?.type!=='index'||
-    !/^\/(?:g\/[^/]+\/)?c\/[\w-]+\/?$/.test(msg.path))return;
+    !/^\/(?:g\/[^/]+(?:\/[^/]+)*\/)?c\/[\w-]+\/?$/.test(msg.path))return;
   queue=queue.then(()=>handle(msg,sender.tab.id)).catch(()=>[]).then(reply).catch(()=>{});
   return true;
 });

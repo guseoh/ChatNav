@@ -18,8 +18,12 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    const fetched=await ChatNavAdapter.fetchConversation(cid);
    if(!fetched?.length||index.path!==targetPath)return null;
    const orderMap=new Map(index.rows.map(r=>[r.id,r.order]));
-   const merged=fetched.map(r=>({...r,order:orderMap.get(r.id)}));
-   index.rows=ChatNavAdapter.merge(merged,index.rows);
+   const apiIds=new Set(fetched.map(r=>r.id));
+   const liveExtra=index.rows.filter(r=>!apiIds.has(r.id)&&index.nodes.get(r.id)?.isConnected);
+   const nextRows=[...fetched.map(r=>{const o=orderMap.get(r.id);return o!==undefined?{...r,order:o}:r}),...liveExtra];
+   const keepIds=new Set(nextRows.map(r=>r.id));
+   for(const k of [...index.offsets.keys()])if(!keepIds.has(k)){index.offsets.delete(k);index.offsetHeights?.delete(k)}
+   index.rows=nextRows;
    if(!host.isConnected){document.body.append(host);fit()}
    persist();
    draw();
@@ -34,7 +38,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    onLand:id=>{if(id!=null)lockedActive=id;if(mode==='float')show('mini',false);track()}
  });
  const {stop,travel}=nav;
- const save=()=>chrome.storage.local.set({width,pinned:mode==='pin'});
+ const save=()=>{try{const p=chrome.storage?.local?.set?.({width,pinned:mode==='pin'});p?.catch?.(()=>{})}catch{}};
  function fit(){
    host.style.setProperty('--w',width+'px');
    if(layout){layout.style.marginRight=previous;layout=null}
@@ -96,11 +100,16 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  back.onclick=undo;
  if(scanBtn)scanBtn.onclick=()=>{search.value='';draw();travel(null)};
+ let pendingOrigin;
  async function jump(id){
-   route();stop();
+   route();
+   const wasBusy=nav.busy;
+   stop();
    if(job||!index.nodes.get(id)?.isConnected)scan();
-   const start=nav.container(index.nodes.get(id)).scrollTop;
+   if(!wasBusy||!Number.isFinite(pendingOrigin))pendingOrigin=nav.container(index.nodes.get(id)).scrollTop;
+   const start=pendingOrigin;
    const ok=await travel(id);
+   if(!nav.busy)pendingOrigin=undefined;
    if(ok){
      historyStack.push(start);
      if(historyStack.length>20)historyStack.shift();
@@ -125,7 +134,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    }
    if(msg.path!==index.path){reply({ok:false});return}
    if(msg.type==='chatnav:jump'){
-     const row=index.rows.find(x=>pageToken.get(x.id)===msg.key&&x.text===msg.text);
+     const row=index.rows.find(x=>pageToken.get(x.id)===msg.key);
      if(!row){reply({ok:false});return}
      jump(row.id).then(ok=>reply({ok,miss:!ok,canGoBack:!!historyStack.length}),()=>reply({ok:false}));
      return true;
@@ -178,8 +187,10 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      const origin=container===document.scrollingElement?0:container.getBoundingClientRect?.().top||0;
      for(const {id,node} of fresh){
        const top=node.getBoundingClientRect().top;
-       if((top>=origin-200&&top<=innerHeight+200)||!index.offsets.has(id))
+       if((top>=origin-200&&top<=innerHeight+200)||!index.offsets.has(id)){
          index.offsets.set(id,container.scrollTop+top-Math.max(80,origin+16));
+         index.offsetHeights?.set(id,container.scrollHeight);
+       }
      }
    }
    if(dirty)persist();
@@ -229,5 +240,5 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId)){width=Math.min(440,Math.max(240,innerWidth-e.clientX));fit()}};
  grip.onpointerup=save;
  show('mini');restore();scan();
- chrome.storage.local.get(['width','pinned']).then(p=>{width=p.width||284;show(p.pinned?'pin':'mini')});
+ try{chrome.storage?.local?.get?.(['width','pinned'])?.then(p=>{width=p?.width||284;show(p?.pinned?'pin':'mini')})?.catch?.(()=>{})}catch{}
 })();
