@@ -2,13 +2,53 @@
  const host=document.createElement('chatnav-panel');
  const shadow=host.attachShadow({mode:'closed'});
  shadow.innerHTML=`<style>
-*{box-sizing:border-box}:host{all:initial;color-scheme:dark;--bg:#151515;--panel:#1e1e1e;--edge:#343434;--ink:#eeeeee;--muted:#aaaaaa;--accent:#fafafa;--active:#383838;--w:284px;color:var(--ink);margin:0;font:15px/1.8 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
-button,input,select{font:inherit;color:inherit;background:transparent;border:0;border-radius:7px;padding:6px 10px;cursor:pointer}button:hover,select:hover{background:var(--edge)}.row{display:flex;align-items:center;gap:6px}span{color:var(--muted);font-size:12px}input{min-width:0;cursor:text}
-aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{background:var(--panel);width:min(var(--w),94vw);border:1px solid var(--edge);border-radius:15px;padding:10px;box-shadow:0 12px 50px #0003;font-size:13px}nav button{display:block;width:40px;height:16px;padding:0 6px}nav button:after{content:'';display:block;margin-left:auto;height:2px;border-radius:4px;background:var(--muted);width:13px}nav button.on:after{width:26px;background:var(--accent);height:3px}.row b{margin-right:auto;font-size:15px;padding-left:8px}#query{width:100%;background:var(--bg);margin:10px 0}#list{max-height:50vh;overflow:auto;scrollbar-width:thin}#list button{display:flex;text-align:left;width:100%;gap:9px;padding:5px 8px;line-height:1.6}em{font-style:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#list .on{background:var(--active);color:var(--accent);box-shadow:inset 2px 0 var(--accent)}.on span{color:inherit}:host(.pinned) aside{top:60px;bottom:0;right:0;transform:none;border-radius:0;box-shadow:none}:host(.pinned) #list{max-height:calc(100dvh - 185px)}@media(min-width:900px){:host(.pinned) main{margin-right:var(--w)}:host(.pinned) #grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:ew-resize}}@media(max-width:550px){header{gap:0}header button,select{padding:5px}nav{right:1px}article{width:82%}}
-[hidden]{display:none!important}aside,nav{z-index:2147483600}nav{max-height:78vh;overflow:auto;scrollbar-width:none}nav button:after{box-shadow:0 0 1px #111}nav button.on:after{outline:1px solid #777}.row{display:flex;align-items:center}.foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px}#status{display:block;padding:3px 8px;font-size:11px;min-width:0}#scanBtn{font-size:11px;padding:3px 7px;color:var(--ink);white-space:nowrap;flex-shrink:0}#list button{align-items:baseline}#list em{min-width:0}#list span{flex-shrink:0}#grip{touch-action:none}aside{max-height:95dvh;overflow:auto}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="row"><b>내 질문 <span id="count"></span></b><button id="back" hidden title="이전 위치로 돌아가기">↩</button><button id="pin">고정</button><button id="closeBtn" aria-label="닫기">✕</button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><button id="scanBtn" title="전체 질문 목록을 다시 불러옵니다">전체 탐색</button></div></aside>
+*{box-sizing:border-box}
+:host{all:initial;color-scheme:dark;--bg:#2a2a2a;--panel:#1f1f1f;--edge:#333;--ink:#ececec;--muted:#9b9b9b;--hover:#2a2a2a;--hl:rgba(96,165,250,.16);--bar:#60a5fa;--mark:rgba(250,204,21,.35);--focus:#93c5fd;--danger:#f87171;--w:284px;color:var(--ink);margin:0;font:14px/1.6 system-ui,'Segoe UI','Malgun Gothic',sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+:host(.light){color-scheme:light;--bg:#f3f3f3;--panel:#fff;--edge:#e5e5e5;--ink:#0d0d0d;--muted:#6b6b6b;--hover:#f3f3f3;--hl:rgba(37,99,235,.10);--bar:#2563eb;--mark:rgba(250,204,21,.45);--focus:#2563eb;--danger:#dc2626}
+button,input{font:inherit;color:inherit;background:transparent;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;outline:none}
+button:hover{background:var(--hover)}:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+[hidden]{display:none!important}
+aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%);z-index:2147483600}
+aside{display:flex;flex-direction:column;background:var(--panel);width:min(var(--w),94vw);max-height:min(78vh,720px);border:1px solid var(--edge);border-radius:14px;padding:8px;box-shadow:0 12px 40px #0000002e;font-size:13px;overflow:hidden}
+.head{display:flex;align-items:center;gap:2px;padding:0 0 0 6px;min-height:34px;flex:none}
+.head b{font-size:14px;font-weight:600;white-space:nowrap}
+#count{color:var(--muted);font-size:12px;margin-left:6px;white-space:nowrap;font-variant-numeric:tabular-nums;margin-right:auto}
+.icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;color:var(--muted);flex:none}
+.icon:hover{color:var(--ink)}#pin[aria-pressed=true]{color:var(--bar)}#pin[aria-pressed=true] svg{fill:currentColor}
+#query{flex:none;width:100%;background:var(--bg);margin:6px 0 6px;padding:6px 10px;cursor:text}
+#query::placeholder{color:var(--muted)}
+#list{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+#list button{display:flex;align-items:baseline;text-align:left;width:100%;gap:9px;padding:5px 8px;line-height:1.5;border-radius:6px}
+#list span{flex-shrink:0;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;min-width:16px}
+#list em{min-width:0;font-style:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#list .on,#list .on:hover{background:var(--hl);box-shadow:inset 3px 0 var(--bar);border-radius:0 6px 6px 0}
+#list .on span{color:var(--bar);font-weight:600}
+mark{background:var(--mark);color:inherit;border-radius:2px}
+.foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid var(--edge)}
+#status{display:block;padding:2px 6px;font-size:11px;min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scanBtn{font-size:11px;padding:3px 8px;white-space:nowrap;flex-shrink:0}
+nav{max-height:78vh;overflow:auto;scrollbar-width:none}
+nav button{display:block;width:40px;height:16px;padding:0 6px;border-radius:4px}
+nav button:after{content:'';display:block;margin-left:auto;height:2px;border-radius:4px;background:var(--muted);width:13px;opacity:.7}
+nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;background:var(--bar);height:3px;opacity:1}
+#grip{touch-action:none}
+:host(.pinned) aside{top:60px;bottom:0;right:0;transform:none;max-height:none;border-radius:0;border-width:0 0 0 1px;box-shadow:none}
+@media(min-width:900px){:host(.pinned) #grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:ew-resize}}
+#list{position:relative}
+#list .busy::after{content:'';flex:none;align-self:center;margin-left:auto;width:11px;height:11px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#list .fail span{color:var(--danger)}
+.retry{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 8px 8px 33px;font-size:11px;color:var(--danger)}
+#list .retry span{flex-basis:100%;color:var(--danger);font-size:11px}#list .retry button{width:auto;display:inline-flex;font-size:11px;line-height:1.5;padding:2px 9px;border:1px solid var(--edge);border-radius:6px;color:var(--ink)}
+.steps{display:flex;flex:none}.steps .icon{width:26px;height:26px}
+#tip{position:fixed;right:60px;z-index:2147483601;max-width:280px;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:8px;padding:5px 10px;font-size:12px;line-height:1.5;box-shadow:0 6px 20px #0003;pointer-events:none;transform:translateY(-50%);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#tip b{color:var(--bar);font-weight:600;margin-right:6px;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){#list .busy::after{animation-duration:2.4s}}
+@media(max-width:550px){nav{right:1px}#tip{display:none}}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="head"><b>내 질문</b><span id="count"></span><button id="back" class="icon" hidden title="이전 위치로 돌아가기" aria-label="이전 위치로 돌아가기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button id="pin" class="icon" title="패널 고정" aria-label="패널 고정" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5 20.5 9.5l-3 1.5-3.5 3.5-.5 4.5-8-8 4.5-.5L13.5 7z"/><path d="M8.5 15.5 3.5 20.5"/></svg></button><button id="closeBtn" class="icon" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><div class="steps"><button id="prevBtn" class="icon" title="이전 질문" aria-label="이전 질문"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button><button id="nextBtn" class="icon" title="다음 질문" aria-label="다음 질문"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div><button id="scanBtn" title="전체 질문 목록을 다시 불러옵니다">전체 탐색</button></div></aside><div id="tip" role="tooltip" hidden></div>
 `;
- const $=s=>shadow.querySelector(s), panel=$('aside'), rail=$('nav'), list=$('#list'), search=$('#query'), pin=$('#pin'), status=$('#status'), scanBtn=$('#scanBtn');
- let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous,lastJumpFailed=false;
+ const $=s=>shadow.querySelector(s), tip=$('#tip'), panel=$('aside'), rail=$('nav'), list=$('#list'), search=$('#query'), pin=$('#pin'), status=$('#status'), scanBtn=$('#scanBtn');
+ let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous,lastJumpFailed=false,pendingId,failedId,jumpSeq=0;
  const lock=ChatNavTravel.createActiveLock();
  const index=new ChatNavAdapter.QuestionIndex(location.pathname);
  const cidOf=()=>location.pathname.match(/\/c\/([^/]+)/)?.[1];
@@ -30,7 +70,8 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    onStart:()=>{clearTimeout(timer);lock.release()},
    report:message=>{status.textContent=message},
    beforeLand:()=>{},
-   onLand:id=>{lock.land(id);if(mode==='float')show('mini',false);track()}
+   onLand:id=>{lock.land(id);if(mode==='float')show('mini',false);track();flash(id)},
+   onFail:id=>{failedId=id;lastJumpFailed=true;syncScanTitle();status.textContent='질문 위치를 찾지 못했어요.';decorate()}
  });
  const {stop,travel}=nav;
  const save=()=>{try{const p=chrome.storage?.local?.set?.({width,pinned:mode==='pin'});p?.catch?.(()=>{})}catch{}};
@@ -44,22 +85,34 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  }
  function show(next,cancel=true){
    if(cancel&&next==='mini')stop();clearTimeout(timer);mode=next;
-   panel.hidden=mode==='mini';rail.hidden=!panel.hidden;
+   panel.hidden=mode==='mini';rail.hidden=!panel.hidden;if(tip)tip.hidden=true;
    host.classList.toggle('pinned',mode==='pin');
-   pin.textContent=mode==='pin'?'고정 해제':'고정';
+   const pinned=mode==='pin';
+   pin.title=pin.ariaLabel=pinned?'고정 해제':'패널 고정';pin.ariaPressed=String(pinned);
    fit();track();
    const hit=list.querySelector('.on');
    if(hit)list.scrollTop=hit.offsetTop-list.offsetTop-list.clientHeight/2;
  }
  let marked;
- const controls=new Map();
+ const controls=new Map(),countEl=$('#count');
+ // Header shows where you are ("7 / 29"), or how many match while searching.
+ function syncCount(){
+   const total=index.rows.length;
+   if((search.value||'').trim()){countEl.textContent=items.size+'개 일치';return}
+   const pos=index.rows.findIndex(r=>r.id===index.active);
+   countEl.textContent=total?(pos>=0?pos+1:'-')+' / '+total:'';
+ }
  function track(){
    if(lock.id!==undefined){const ln=index.resolveNode(lock.id);const lt=ln?.isConnected?ln.getBoundingClientRect().top:NaN;if(!Number.isFinite(lt)||lt<-150||lt>=innerHeight)lock.release()}
    index.active=lock.id!==undefined?lock.id:ChatNavTravel.trackPosition(index);
+   syncCount();
    if(marked===index.active)return;
    for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
    marked=index.active;
    for(const b of controls.get(marked)||[])b.classList.toggle('on',true);
+   const [railBtn]=controls.get(marked)||[];
+   if(railBtn&&!rail.hidden)reveal(rail,railBtn);
+   if(!panel.hidden&&!list.matches?.(':hover'))reveal(list,items.get(marked));
  }
  const back=$('#back'), historyStack=[];
  let epoch=0,cacheTimer,hydrating=false;
@@ -104,6 +157,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  back.onclick=undo;
  // Once the list is known, "전체 탐색" means re-measuring positions by scrolling, as the failure hint promises.
  async function fullScan(){
+   failedId=undefined;decorate();
    const forceWalk=index.rows.length>0&&(lastJumpFailed||index.authoritative);
    await travel(null,{forceWalk});
    if(forceWalk)lastJumpFailed=false;
@@ -121,9 +175,17 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
    if(job||!index.nodes.get(id)?.isConnected)scan();
    if(!wasBusy||!Number.isFinite(pendingOrigin))pendingOrigin=nav.container(index.nodes.get(id)).scrollTop;
    const start=pendingOrigin;
+   const seq=++jumpSeq;
+   pendingId=id;failedId=undefined;decorate();
+   const pos=index.rows.findIndex(r=>r.id===id);
+   if(pos>=0)status.textContent=(pos+1)+'번 질문으로 이동 중…';
    const ok=await travel(id);
    if(!nav.busy)pendingOrigin=undefined;
-   if(ok!==undefined){lastJumpFailed=!ok;syncScanTitle()}
+   if(seq===jumpSeq){
+     pendingId=undefined;decorate();
+     if(ok){lastJumpFailed=false;syncScanTitle();status.textContent=idleStatus()}
+     else if(failedId!==id&&pos>=0)status.textContent=idleStatus();
+   }
    if(ok){
      historyStack.push(start);
      if(historyStack.length>20)historyStack.shift();
@@ -143,7 +205,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
        if(!pageToken.has(id))pageToken.set(id,++sequence);
        return {key:pageToken.get(id),text,current:id===index.active};
      });
-     reply({path:index.path,items,busy:nav.busy,canGoBack:!!historyStack.length});
+     reply({path:index.path,items});
      return;
    }
    if(msg.path!==index.path){reply({ok:false});return}
@@ -152,17 +214,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      if(!row){reply({ok:false});return}
      jump(row.id).then(ok=>reply({ok,miss:!ok,canGoBack:!!historyStack.length}),()=>reply({ok:false}));
      return true;
-   }else if(msg.type==='chatnav:back'){
-     undo();
-   }else if(msg.type==='chatnav:clear'){
-     stop();lock.release();lastJumpFailed=false;epoch++;hydrating=false;clearTimeout(cacheTimer);cache('clear');
-     index.reset(index.path);pageToken.clear();historyStack.length=0;back.hidden=true;scan();draw();
-   }else if(msg.type==='chatnav:scan'){
-     if(!host.isConnected)document.body.append(host);
-     search.value='';
-     show(mode==='pin'?'pin':'float');draw();fullScan();
-   }else return;
-   reply({ok:true});
+   }
  });
  window.addEventListener('wheel',e=>{
    if(e.target!==host)lock.release();
@@ -172,19 +224,57 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  window.addEventListener('touchstart',e=>{if(e.target!==host)lock.release()},{capture:true,passive:true});
  const scrollKeys=new Set(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ']);
  window.addEventListener('keydown',e=>{if(e.target!==host&&scrollKeys.has(e.key))lock.release()},true);
+ const idleStatus=()=>index.rows.length?'불러온 질문 기준':'';
+ const items=new Map();
+ // Per-row jump state: a spinner while moving, and retry actions right under a failed row.
+ function decorate(){
+   for(const el of [...list.querySelectorAll('.retry')])el.remove();
+   for(const b of [...list.querySelectorAll('.busy,.fail')])b.classList.remove('busy','fail');
+   items.get(pendingId)?.classList.add('busy');
+   const failed=items.get(failedId);
+   if(!failed)return;
+   failed.classList.add('fail');
+   const box=document.createElement('div'),note=document.createElement('span'),retry=document.createElement('button'),walk=document.createElement('button');
+   box.className='retry';note.textContent='위치를 찾지 못했어요';
+   retry.textContent='다시 시도';walk.textContent='전체 탐색';
+   const id=failedId;
+   retry.onclick=()=>jump(id);
+   walk.onclick=()=>{search.value='';draw();fullScan()};
+   box.append(note,retry,walk);failed.after(box);
+ }
+ // Briefly ring the question bubble you landed on, without changing page styles.
+ function flash(id){
+   const n=index.resolveNode(id);
+   if(typeof n?.animate!=='function')return;
+   const c=host.classList.contains('light')?'37,99,235':'96,165,250';
+   try{n.animate([{boxShadow:'0 0 0 3px rgba('+c+',.85)'},{boxShadow:'0 0 0 3px rgba('+c+',0)'}],{duration:1400,easing:'ease-out'})}catch{}
+ }
+ // Scroll a list so the element stays visible, without touching the page scroll.
+ function reveal(box,el){
+   if(!el||!box.clientHeight)return;
+   const top=el.offsetTop,bottom=top+el.offsetHeight;
+   if(top<box.scrollTop)box.scrollTop=top-8;
+   else if(bottom>box.scrollTop+box.clientHeight)box.scrollTop=bottom-box.clientHeight+8;
+ }
+ function step(delta){
+   if(!index.rows.length)return;
+   const pos=index.rows.findIndex(r=>r.id===index.active);
+   const next=pos<0?(delta>0?0:index.rows.length-1):Math.max(0,Math.min(index.rows.length-1,pos+delta));
+   if(next!==pos)jump(index.rows[next].id);
+ }
  function draw(){
    const scroll=list.scrollTop,miniScroll=rail.scrollTop;
-   marked=undefined;controls.clear();list.replaceChildren();rail.replaceChildren();
+   marked=undefined;controls.clear();items.clear();list.replaceChildren();rail.replaceChildren();
    const term=search.value.trim().toLowerCase();
    index.rows.forEach(({id,text},i)=>{
      const pair=[];controls.set(id,pair);
-     const button=()=>{const b=document.createElement('button');pair.push(b);b.dataset.index=i;b.title=text;b.setAttribute('aria-label',text);b.onclick=()=>jump(id);return b};
+     const button=()=>{const b=document.createElement('button');pair.push(b);b.dataset.index=i;b.setAttribute('aria-label',text);b.onclick=e=>{if(e.detail)b.blur();jump(id)};return b};
      rail.append(button());
      if(!text.toLowerCase().includes(term))return;
      const b=button(),n=document.createElement('span'),e=document.createElement('em');
+     b.title=text;b.className='item';items.set(id,b);
      n.textContent=String(i+1).padStart(2,'0');if(term){
        const at=text.toLowerCase().indexOf(term),mark=document.createElement('mark');
-       mark.style.cssText='color:white;background:#555';
        mark.textContent=text.slice(at,at+term.length);
        e.append(text.slice(0,at),mark,text.slice(at+term.length));
      }else e.textContent=text;
@@ -192,8 +282,8 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
      b.append(n,e);list.append(b);
    });
    list.scrollTop=scroll;rail.scrollTop=miniScroll;
-   $('#count').textContent=list.childElementCount+' / '+index.rows.length;
-   status.textContent=list.children.length?'불러온 질문 기준':'일치하는 질문이 없습니다.';
+   status.textContent=items.size?idleStatus():'일치하는 질문이 없습니다.';
+   decorate();
    track();
  }
  function scan(direction){clearTimeout(job);
@@ -218,7 +308,7 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  function schedule(){if(!job)job=setTimeout(scan,120)}
  function route(){
    if(index.path===location.pathname)return;
-   stop();lock.release();lastJumpFailed=false;clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
+   stop();lock.release();lastJumpFailed=false;failedId=pendingId=undefined;clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
    index.reset(location.pathname);restore();search.value='';host.remove();fit();draw();schedule();
  }
  const observer=new MutationObserver(changes=>{
@@ -242,21 +332,44 @@ aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%)}aside{bac
  },true);
  window.addEventListener('resize',fit);
  rail.onkeydown=e=>{if(e.key==='ArrowLeft'){show('float');search.focus()}};
- rail.onmouseenter=()=>{clearTimeout(timer);timer=setTimeout(()=>show('float'),180)};
- rail.onmouseleave=()=>clearTimeout(timer);
+ rail.onmouseenter=()=>{clearTimeout(timer);timer=setTimeout(()=>{tip.hidden=true;show('float')},450)};
+ rail.onmouseleave=()=>{clearTimeout(timer);tip.hidden=true};
+ // Hovering a tick previews its question; resting on the rail opens the panel.
+ rail.onmouseover=e=>{
+   const b=e.target?.closest?.('button');
+   const i=Number(b?.dataset.index);
+   const row=index.rows[i];
+   if(!row){tip.hidden=true;return}
+   const num=document.createElement('b');num.textContent=String(i+1).padStart(2,'0');
+   tip.replaceChildren(num,row.text);
+   const r=b.getBoundingClientRect();
+   tip.style.top=(r.top+r.height/2)+'px';
+   tip.hidden=false;
+ };
  panel.onmouseenter=()=>clearTimeout(timer);
  panel.onmouseleave=()=>{if(!nav.busy&&mode==='float'&&shadow.activeElement!==search)timer=setTimeout(()=>show('mini'),280)};
+ $('#prevBtn').onclick=()=>step(-1);
+ $('#nextBtn').onclick=()=>step(1);
  pin.onclick=()=>{show(mode==='pin'?'float':'pin');save()};
  $('#closeBtn').onclick=()=>{show('mini');save()};
  search.oninput=draw;
  shadow.onkeydown=e=>{
    if(e.isComposing)return;
-   if(e.key==='Enter'&&shadow.activeElement===search)list.firstElementChild?.click();
+   if(e.key==='Enter'&&shadow.activeElement===search)list.querySelector('.item')?.click();
    if(e.key==='Escape'){e.stopPropagation();if(search.value){search.value='';draw()}else{show('mini');save()}}};
  const grip=$('#grip');
  grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);
  grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId)){width=Math.min(440,Math.max(240,innerWidth-e.clientX));fit()}};
  grip.onpointerup=save;
+ // Follow ChatGPT's own light/dark theme (html.dark / html.light), else the OS setting.
+ function syncTheme(){
+   const cl=document.documentElement?.classList;
+   const light=cl?.contains?.('dark')?false:cl?.contains?.('light')?true:!!globalThis.matchMedia?.('(prefers-color-scheme: light)')?.matches;
+   host.classList.toggle('light',light);
+ }
+ syncTheme();
+ if(document.documentElement)new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
+ globalThis.matchMedia?.('(prefers-color-scheme: light)')?.addEventListener?.('change',syncTheme);
  show('mini');restore();scan();
  try{chrome.storage?.local?.get?.(['width','pinned'])?.then(p=>{width=p?.width||284;show(p?.pinned?'pin':'mini')})?.catch?.(()=>{})}catch{}
 })();

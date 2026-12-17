@@ -46,26 +46,36 @@ test('content scripts initialize in manifest order',()=>{
  handler({type:'chatnav:jump',path:'/c/B'},{id:'nav'},value=>reply=value);
  assert.equal(reply.ok,false);
 });
-test('popup only reads on open and dispatches the selected duplicate by key',async()=>{
+function loadPopup(reply){
  const vm=require('node:vm'),fs=require('node:fs');
  const events=[];
- function elem(){return {children:[],value:'',replaceChildren(){this.children=[]},append(...items){this.children.push(...items)},get childElementCount(){return this.children.length},setAttribute(){},querySelector(){return null}}}
+ function elem(){return {children:[],textContent:'',attrs:{},replaceChildren(...items){this.children=items},append(...items){this.children.push(...items)},setAttribute(k,v){this.attrs[k]=v}}}
  const fields=new Map();
  const document={createElement:elem,querySelector(s){if(!fields.has(s))fields.set(s,elem());return fields.get(s)}};
  const chrome={tabs:{query:async()=>[{id:2}],sendMessage:async(id,msg)=>{
    assert.equal(id,2);events.push(msg);
-   return msg.type==='chatnav:list'?{path:'/c/A',items:[{key:1,text:'진행'},{key:2,text:'진행'},{key:3,text:'Java'}]}:{ok:true};
+   if(msg.type==='chatnav:list'){if(reply instanceof Error)throw reply;return reply}
+   return {ok:true};
  }}};
- await vm.runInNewContext(fs.readFileSync(require.resolve('../popup.js'),'utf8'),{document,chrome,window:{close(){events.push("closed")}}});
- assert.deepEqual(events.map(e=>e.type),['chatnav:list']);
- const search=fields.get('input');search.value='진행';search.oninput();
- assert.equal(fields.get('main').childElementCount,2);
- await fields.get('main').children[1].onclick();
- assert.equal(events.length,2);
- assert.equal(fields.get('input').value,'진행');
- assert.equal(fields.get('#back').hidden,false);
- assert.equal(events[1].key,2);
- assert.equal(events[1].type,'chatnav:jump');
- await fields.get('footer button').onclick();
- assert.equal(events[2].type,'chatnav:scan');
+ vm.runInNewContext(fs.readFileSync(require.resolve('../popup.js'),'utf8'),{document,chrome,window:{close(){events.push({type:'closed'})}}});
+ return {events,field:s=>document.querySelector(s),settle:()=>new Promise(r=>setTimeout(r,0))};
+}
+test('popup lists questions and jumps to the clicked one by key',async()=>{
+ const {events,field,settle}=loadPopup({path:'/c/A',items:[{key:1,text:'진행'},{key:2,text:'진행',current:true},{key:3,text:'Java'}]});
+ await settle();
+ assert.deepEqual([...events.map(e=>e.type)],['chatnav:list']);
+ assert.equal(field('#count').textContent,'3개');
+ const rows=field('main').children;
+ assert.equal(rows.length,3);
+ assert.equal(rows[1].attrs['aria-current'],'true');
+ assert.equal(rows[2].children[1].textContent,'Java');
+ rows[1].onclick();
+ assert.deepEqual({...events[1]},{type:'chatnav:jump',path:'/c/A',key:2});
+ assert.equal(events[2].type,'closed');
+});
+test('popup explains an empty list and a non-ChatGPT tab',async()=>{
+ let p=loadPopup({path:'/c/A',items:[]});await p.settle();
+ assert.match(p.field('main').children[0].textContent,/아직 질문을 찾지 못했어요/);
+ p=loadPopup(new Error('no receiver'));await p.settle();
+ assert.match(p.field('main').children[0].textContent,/ChatGPT 대화를 열면/);
 });

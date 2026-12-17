@@ -62,7 +62,7 @@ const ChatNavTravel=(()=>{
    };
  }
 
- function createNavigator(index, {scan, onStart, report, beforeLand, onLand, loadAll}) {
+ function createNavigator(index, {scan, onStart, report, beforeLand, onLand, loadAll, onFail}) {
    let generation=0,busy=false;
    const turnSelector='[data-testid^="conversation-turn-"]';
    function stop(){generation++;busy=false}
@@ -495,6 +495,7 @@ const ChatNavTravel=(()=>{
            if(originEl.scrollTop!==start)originEl.scrollTo({top:start,behavior:'instant'});
            if(typeof console!=='undefined'&&console.warn)console.warn('[ChatNav] jump failed:',reason,{id,scrollTop:originEl.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,...diag});
            report('질문 위치를 확인하지 못했습니다. 전체 탐색으로 위치를 갱신해 주세요.');
+           if(typeof onFail==='function')onFail(id,reason);
          }
          if(token===generation)busy=false;
          if(failed&&typeof setTimeout==='function'){
