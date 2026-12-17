@@ -3,10 +3,16 @@ const ChatNavAdapter = (() => {
   const wrapper = '[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"]';
   function extract(root, cid) {
     const items = new Map();
+    // Both checks below used to walk every bubble's ancestors up to the root. Matches come in
+    // document order, so a nested match always follows the outer one it sits in; and the owner
+    // lookup is only needed when the page marks conversations at all.
+    const scoped = !!cid && (typeof root.querySelector !== 'function' || !!root.querySelector('[data-chatgpt-selection-conversation-id]'));
+    let outer = null;
     for (const node of root.querySelectorAll(user)) {
-      if(node.parentElement?.closest(user))continue;
+      if (outer && outer !== node && typeof outer.contains === 'function' ? outer.contains(node) : node.parentElement?.closest(user)) continue;
+      outer = node;
       const turn = node.closest(wrapper) || node;
-      const owner = node.closest('[data-chatgpt-selection-conversation-id]')?.getAttribute('data-chatgpt-selection-conversation-id');
+      const owner = scoped ? node.closest('[data-chatgpt-selection-conversation-id]')?.getAttribute('data-chatgpt-selection-conversation-id') : undefined;
       if (owner && cid && owner !== cid) continue;
       const author=node.querySelector('[data-message-author-role="user"]')||node;
       const bubble=author.querySelector('[data-user-message-bubble]')||author;
@@ -123,6 +129,12 @@ const ChatNavAdapter = (() => {
       this.lastY = undefined;
     }
 
+    // Row ids as a Set, rebuilt only when the rows array is replaced (every change replaces it).
+    rowIds() {
+      if (this.idsFor !== this.rows) { this.ids = new Set(this.rows.map(r => r.id)); this.idsFor = this.rows; }
+      return this.ids;
+    }
+
     canonical(id) {
       return this.aliases.has(id) ? this.aliases.get(id) : id;
     }
@@ -167,7 +179,7 @@ const ChatNavAdapter = (() => {
     claim(row) {
       const keys = [row.id, ...(Array.isArray(row.aliases) ? row.aliases : [])].filter(k => typeof k === 'string' && k);
       if (!keys.length) return row.id;
-      const known = new Set(this.rows.map(r => r.id));
+      const known = this.rowIds();
       const hits = [...new Set(keys.map(k => this.aliases.has(k) ? this.aliases.get(k) : known.has(k) ? k : undefined)
         .filter(k => k !== undefined))];
       const id = hits.find(h => this.apiIds.has(h)) ?? hits.find(h => known.has(h)) ?? hits[0] ?? row.id;
@@ -194,7 +206,7 @@ const ChatNavAdapter = (() => {
       if (this.authoritative) {
         // The API list is the true order. A snapshot with no known row cannot be placed,
         // so it only refreshes rows we already know instead of being glued to either end.
-        const known = new Set(this.rows.map(r => r.id));
+        const known = this.rowIds();
         next = merge(this.rows, snapshot.some(r => known.has(r.id)) ? snapshot : snapshot.filter(r => known.has(r.id)), dir);
       } else {
         next = merge(this.rows, snapshot, dir);

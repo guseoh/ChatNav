@@ -90,8 +90,17 @@ const ChatNavTravel=(()=>{
      return best;
    }
    const holdsTurns=el=>typeof el?.querySelector==='function'&&!!el.querySelector(turnSelector+',article');
+   // The ancestor walk reads computed style on every level, which forces a style recalc after each
+   // DOM change. Reuse the last answer while it still scrolls and still holds the seed.
+   let lastScroller=null;
    function container(target){
      const seed=target?.isConnected?target:findConnectedNode();
+     if(seed&&lastScroller?.isConnected&&typeof lastScroller.contains==='function'&&lastScroller.contains(seed)&&isScrollable(lastScroller))return lastScroller;
+     const found=findContainer(seed);
+     if(seed&&found&&typeof found.contains==='function'&&found.contains(seed))lastScroller=found;
+     return found;
+   }
+   function findContainer(seed){
      const ancestors=[];
      let p=seed?.parentElement;
      while(p){
