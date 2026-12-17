@@ -192,6 +192,18 @@ const ChatNavTravel=(()=>{
      }
      return 'timeout';
    }
+   // After a jump, wait only until the target mounts instead of a fixed delay.
+   async function mountWithin(id,dir,valid,wait,maxMs){
+     for(let waited=0;waited<maxMs;){
+       const step=waited<64?16:32;
+       await wait(step);waited+=step;
+       if(!valid())return 'cancelled';
+       if(mountedNow(id))return 'found';
+       if(waited===48||waited%128===0){scan(dir);if(mountedNow(id))return 'found'}
+     }
+     scan(dir);
+     return mountedNow(id)?'found':'timeout';
+   }
    // Which way is the target, judged from the conversation-turn numbers on screen?
    function turnDirection(targetIdx,el){
      const rows=index.rows;
@@ -249,10 +261,9 @@ const ChatNavTravel=(()=>{
      if(farAway&&index.rows.length>1){
        const est=Math.round((initMax*targetIdx)/(index.rows.length-1));
        el.scrollTo({top:reverse?est-initMax:est,behavior:'instant'});
-       await wait(targetIdx===0||targetIdx===index.rows.length-1?220:160);
-       if(!valid())return false;
-       scan();
-       if(mountedNow(id))return true;
+       const r=await mountWithin(id,0,valid,wait,targetIdx===0||targetIdx===index.rows.length-1?220:160);
+       if(r==='cancelled')return false;
+       if(r==='found')return true;
        bounds=mountedBounds();
        dir=dirFor(targetIdx,bounds);
      }
@@ -278,10 +289,9 @@ const ChatNavTravel=(()=>{
          anchorTries++;
          const hint=el.scrollTop+a.getBoundingClientRect().top-topEdge(el);
          el.scrollTo({top:hint,behavior:'instant'});
-         await wait(160);
-         if(!valid())return false;
-         scan(dir);
-         if(mountedNow(id))return true;
+         const r=await mountWithin(id,dir,valid,wait,160);
+         if(r==='cancelled')return false;
+         if(r==='found')return true;
        }
        let {max:curMax,y}=logical(el,reverse);
        bounds=mountedBounds();
@@ -363,16 +373,17 @@ const ChatNavTravel=(()=>{
      const a=anchorFor(id);
      if(a?.isConnected){
        el.scrollTo({top:el.scrollTop+a.getBoundingClientRect().top-topEdge(el),behavior:'instant'});
-       await wait(160);
-       if(!valid())return false;
-       scan();
-       if(mountedNow(id))return true;
+       const r=await mountWithin(id,0,valid,wait,160);
+       if(r==='cancelled')return false;
+       if(r==='found')return true;
      }
      return valid()&&await seekToRow(id,el,reverse,valid,wait,diag);
    }
    async function travel(id,options={}){
      stop();const token=generation;
      busy=true;onStart();
+     const now=()=>typeof performance!=='undefined'&&performance.now?performance.now():Date.now();
+     const t0=now();let tFound=NaN;
      const mounted=nodeOf(id);
      const anchorNode=id!=null&&!mounted?.isConnected?anchorFor(id):null;
      let el=container(anchorNode||mounted);
@@ -397,9 +408,13 @@ const ChatNavTravel=(()=>{
            if(Number.isFinite(hint)){
              const dir=hint<start?-1:1;
              el.scrollTo({top:hint,behavior:'instant'});
-             const delays=fromAnchor?(typeof MutationObserver==='undefined'?[60,220]:[70,120,150,180]):(typeof MutationObserver==='undefined'?[60,220]:[90,160]);
+             // Same total budget as before, checked every frame or two so a quick mount lands at once.
+             const budget=fromAnchor?(typeof MutationObserver==='undefined'?280:520):(typeof MutationObserver==='undefined'?280:250);
+             const delays=[];
+             for(let t=0;t<budget;){const d=t<64?16:32;delays.push(d);t+=d}
              let realigned=false;
-             for(const delay of delays){
+             for(let i=0;i<delays.length;i++){
+               const delay=delays[i];
                await wait(delay);
                if(!valid()){reason='cancelled';return false}
                if(!mountedNow(id)&&!realigned&&anchorNode?.isConnected){
@@ -409,7 +424,7 @@ const ChatNavTravel=(()=>{
                    realigned=true;
                  }
                }
-               if(!mountedNow(id)&&(delay===delays[0]||delay===delays.at(-1)))scan(dir);
+               if(!mountedNow(id)&&(i===2||i===delays.length-1))scan(dir);
                if(mountedNow(id))break;
              }
              // An offset without a saved height (older cache) is a one-shot hint.
@@ -428,8 +443,10 @@ const ChatNavTravel=(()=>{
            switchedStart=el.scrollTop;
            reverse=getComputedStyle(el).flexDirection==='column-reverse';
          }
+         tFound=now();
          beforeLand();
-         const waits=[60,110,150,180,200,220,240];
+         // Frame-paced: two consecutive steady, aligned checks land at once; slow reflows still get ~1.2s.
+         const waits=[16,16,32,48,64,96,128,160,200,240,240];
          let stableCount=0,nativeTries=0,recovered=false,prevTop=NaN;
          const tryRecover=async()=>{
            if(recovered)return false;
@@ -467,10 +484,11 @@ const ChatNavTravel=(()=>{
            const atStart=Number.isFinite(max)?(reverse?Math.abs(max+el.scrollTop)<2:Math.abs(el.scrollTop)<2):false;
            const atEnd=Number.isFinite(max)?(reverse?Math.abs(el.scrollTop)<2:Math.abs(el.scrollTop-max)<2):false;
            const aligned=Math.abs(rect.top-edge)<=12;
-           const clampedOk=(atStart&&rect.top>=0&&rect.bottom>edge&&rect.top<bottom-12)||
+           const clampedOk=(atStart&&rect.top>=-1&&rect.top<bottom-12)||
              (atEnd&&rect.top>=edge-3&&rect.top<bottom-12);
+           const still=Number.isFinite(prevTop)&&Math.abs(rect.top-prevTop)<1;
            if(aligned||clampedOk){
-             if(++stableCount>=2){ok=true;break}
+             if(++stableCount>=2&&still){ok=true;break}
            }else{
              stableCount=0;
            }
@@ -484,6 +502,11 @@ const ChatNavTravel=(()=>{
            index.offsets.set(id,el.scrollTop);
            index.offsetHeights?.set(id,el.scrollHeight);
            onLand(id);
+           settleAfterLand(id,el,token);
+           if(typeof console!=='undefined'&&console.debug){
+             const t=now();
+             console.debug('[ChatNav] jump '+Math.round(t-t0)+'ms (find '+Math.round(tFound-t0)+' / land '+Math.round(t-tFound)+(diag.steps?' / steps '+diag.steps:'')+')');
+           }
          }
          return ok;
        }finally{
@@ -541,6 +564,22 @@ const ChatNavTravel=(()=>{
        }
        if(token===generation)busy=false;
      }
+   }
+   // Landing now ends after a couple of steady frames, so watch briefly for a late reflow
+   // (images, code highlighting) and re-align once, unless the user scrolled or jumped again.
+   function settleAfterLand(id,el,token){
+     if(typeof setTimeout!=='function')return;
+     let expected=el.scrollTop;
+     for(const ms of [150,450])setTimeout(()=>{
+       if(token!==generation||index.path!==location.pathname||!el.isConnected)return;
+       if(Math.abs(el.scrollTop-expected)>2)return;
+       const target=nodeOf(id);
+       if(!target?.isConnected)return;
+       const delta=target.getBoundingClientRect().top-topEdge(el);
+       if(Math.abs(delta)<=12)return;
+       el.scrollBy({top:delta,behavior:'instant'});
+       expected=el.scrollTop;
+     },ms);
    }
    function topEdge(sc){
      return Math.max(80,(sc===globalThis.document?.scrollingElement?0:sc.getBoundingClientRect?.().top||0)+16);
