@@ -6,19 +6,41 @@ const ChatNavTravel=(()=>{
  function combine(rows,newRows,direction){
    return ChatNavAdapter.merge(rows,newRows,direction);
  }
- async function walk({el,reverse,read,stop,wait,dir,hit,edge=false,limit=800}){
+ // seen() (optional) lists the row indexes mounted now. While each read still touches the rows
+ // read before it, no question can have been skipped, so the step grows; when a read jumps past
+ // them, the walk backs off half a step and shrinks the step back toward the safe minimum.
+ async function walk({el,reverse,read,stop,wait,dir,hit,edge=false,limit=800,seen,complete=false}){
    let stable=0;
+   const ch=el?.clientHeight||0,minStep=Math.max(100,ch*.76),maxStep=Math.max(minStep,ch*4);
+   let step=minStep,last=null,lastMove=0;
    for(let i=0;i<limit&&!stop();i++){
      read(dir);
      if(hit())return 'found';
      const {max,y}=logical(el,reverse);
+     if(typeof seen==='function'&&!edge){
+       const now=seen();
+       if(now.length){
+         const lo=Math.min(...now),hi=Math.max(...now),slack=complete?1:0;
+         const joined=!last||(dir>0?lo<=last.hi+slack:hi>=last.lo-slack);
+         if(!joined&&step>minStep&&lastMove>1){
+           step=Math.max(minStep,step/2);
+           lastMove/=2;
+           const back=Math.max(0,Math.min(max,y-dir*lastMove));
+           el.scrollTo({top:reverse?back-max:back,behavior:'instant'});
+           await wait(80);continue;
+         }
+         if(joined&&last)step=Math.min(maxStep,step*1.5);
+         last={lo,hi};
+       }
+     }
      const target=dir<0?0:max;
      if(Math.abs(y-target)<2){
-       if(++stable>=6)return 'edge';
+       if(++stable>=4)return 'edge';
        await wait(180);continue;
      }
      stable=0;
-     const next=edge?target:y+dir*Math.min(Math.abs(target-y),Math.max(100,el.clientHeight*.76));
+     const next=edge?target:y+dir*Math.min(Math.abs(target-y),step);
+     lastMove=Math.abs(next-y);
      el.scrollTo({top:reverse?next-max:next,behavior:'instant'});
      await wait(edge?180:80);
    }
@@ -633,11 +655,20 @@ const ChatNavTravel=(()=>{
      const wait=ms=>new Promise(r=>setTimeout(r,ms));
      const label=forceWalk?'질문 위치 갱신 중 · ':'전체 질문 탐색 중 · ';
      const read=d=>{scan(d);report(label+index.rows.length+'개')};
-     const run=dir=>walk({el,reverse,read,stop:cancelled,wait,dir,hit:()=>false});
+     const seen=()=>{
+       const pos=new Map(index.rows.map((r,i)=>[r.id,i]));
+       return (index.mounted||[]).filter(([,n])=>n?.isConnected!==false).map(([id])=>pos.get(id)).filter(Number.isInteger);
+     };
+     const run=dir=>walk({el,reverse,read,stop:cancelled,wait,dir,hit:()=>false,seen,complete:!!index.authoritative});
      let finished=false;
      try{
+       // Walk up from here, then come back and walk down: every part of the thread is passed once.
        const top=await run(-1);
-       if(!cancelled()&&top==='edge')finished=(await run(1))==='edge';
+       if(!cancelled()&&top==='edge'){
+         el.scrollTo({top:saved,behavior:'instant'});
+         await wait(160);
+         if(!cancelled())finished=(await run(1))==='edge';
+       }
      }finally{
        if(!cancelled()){
          el.scrollTo({top:saved,behavior:'instant'});
