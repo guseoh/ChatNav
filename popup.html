@@ -14,6 +14,8 @@ main button{display:flex;align-items:baseline;gap:10px;width:100%;padding:7px 10
 main button:hover{background:var(--hover)}main button:focus-visible{outline:2px solid var(--bar);outline-offset:-2px}
 main span{flex:none;min-width:18px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 main em{font-style:normal;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+main .titled{min-width:0}main .titled em{-webkit-line-clamp:1}
+main small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 main [aria-current=true],main [aria-current=true]:hover{background:var(--hl);box-shadow:inset 3px 0 var(--bar);border-radius:0 8px 8px 0}
 main [aria-current=true] span{color:var(--bar);font-weight:600}
 p{margin:0;padding:20px 16px;color:var(--muted);text-align:center}

@@ -1,6 +1,49 @@
 const ChatNavAdapter = (() => {
   const user = '[data-user-message-bubble],[data-message-author-role="user"],[data-turn="user"]';
   const wrapper = '[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"]';
+  const attachmentOnly = new Set(['이미지 첨부', '파일 첨부']);
+  // Titles are one plain line: drop the markdown marks people type and answers use.
+  function tidy(value) {
+    const plainText = value
+      .replace(/```[\w+-]*/g, ' ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/!?\[([^\]]*)\]\((?:https?:|#|\/)[^)\s]*\)/g, '$1')
+      // "**bold**", but not a path glob such as src/**/*.ts
+      .replace(/(^|[\s(\["'])\*\*(?=[^\s*\/])(.*?[^\s*\/])\*\*(?![*\/\w])/g, '$1$2')
+      .replace(/^\s*(?:#{1,6}|>)\s+/, '')
+      .replace(/\s+/g, ' ').trim();
+    return plainText || value;
+  }
+  // An answer's first heading usually names the topic, which "다음 진행" does not.
+  function firstHeading(markdown) {
+    let fence;
+    for (const line of markdown.split('\n')) {
+      const mark = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+      if (mark) {
+        if (!fence) fence = mark;
+        else if (mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
+        continue;
+      }
+      if (fence) continue;
+      const heading = line.match(/^ {0,3}#{1,4}\s+(.*?)(?:\s+#+)?\s*$/)?.[1];
+      if (heading) return tidy(heading).slice(0, 120);
+    }
+  }
+  // Headings of the answers on screen, matched to their question by turn number.
+  function addHeadings(root, rows) {
+    if (!rows.some(r => r.order !== undefined)) return;
+    const turns = new Map();
+    for (const turn of root.querySelectorAll('[data-testid^="conversation-turn-"]')) {
+      const n = turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/)?.[1];
+      if (n) turns.set(Number(n), turn);
+    }
+    for (const row of rows) {
+      const heading = turns.get(row.order + 1)?.querySelector?.(
+        '[data-message-author-role="assistant"] :is(h1,h2,h3,h4):not(.sr-only)');
+      const sub = heading?.textContent.replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (sub) row.sub = sub;
+    }
+  }
   function extract(root, cid) {
     const items = new Map();
     // Both checks below used to walk every bubble's ancestors up to the root. Matches come in
@@ -28,11 +71,13 @@ const ChatNavAdapter = (() => {
       const rawText = content.textContent.replace(/\s+/g,' ').trim();
       if (!rawText && node.matches?.('[data-turn="user"]') &&
         !node.querySelector('[data-message-author-role="user"],[data-user-message-bubble],img')) continue;
-      const text = rawText || (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
+      const text = rawText ? tidy(rawText) : (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
       const seq=turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/);
       items.set(id,{id,text,node:bubble,order:seq?Number(seq[1]):undefined,aliases});
     }
-    return [...items.values()];
+    const rows = [...items.values()];
+    addHeadings(root, rows);
+    return rows;
   }
   function ancestry(mapping, leaf) {
     const ids = new Set();
@@ -69,14 +114,28 @@ const ChatNavAdapter = (() => {
     const rows = [];
     for (const entry of chain) {
       const msg = entry?.message;
-      if (!msg || msg.author?.role !== 'user') continue;
-      if (msg.metadata?.is_visually_hidden_from_conversation) continue;
+      if (!msg || msg.metadata?.is_visually_hidden_from_conversation) continue;
+      if (msg.author?.role === 'assistant') {
+        const row = rows[rows.length - 1];
+        // Tool calls and reasoning are addressed or typed differently from the answer itself.
+        if (!row || row.sub || (msg.recipient && msg.recipient !== 'all') ||
+          !['text', 'multimodal_text', undefined].includes(msg.content?.content_type)) continue;
+        const parts = Array.isArray(msg.content?.parts) ? msg.content.parts : [];
+        const sub = firstHeading(parts.filter(p => typeof p === 'string').join('\n'));
+        if (sub) row.sub = sub;
+        continue;
+      }
+      if (msg.author?.role !== 'user') continue;
       const parts = Array.isArray(msg.content?.parts) ? msg.content.parts : [];
       const textParts = parts.filter(p => typeof p === 'string').join(' ').replace(/\s+/g, ' ').trim();
       const hasImage = parts.some(p => p && typeof p === 'object' &&
         (p.content_type === 'image_asset_pointer' || String(p.content_type || '').includes('image')));
       const fallback = textParts || (typeof msg.content?.text === 'string' ? msg.content.text.replace(/\s+/g, ' ').trim() : '');
-      const text = fallback || (hasImage ? '이미지 첨부' : '파일 첨부');
+      // Without text, a file's name says more than "파일 첨부"; image names rarely do.
+      const files = (Array.isArray(msg.metadata?.attachments) ? msg.metadata.attachments : []).filter(a => a?.name &&
+        !String(a.mime_type || a.mimeType || '').startsWith('image/') && !/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name));
+      const fileLabel = files.length ? files[0].name + (files.length > 1 ? ' 외 ' + (files.length - 1) + '개' : '') : '';
+      const text = fallback ? tidy(fallback) : fileLabel || (hasImage ? '이미지 첨부' : '파일 첨부');
       const id = msg.id || entry.id;
       if (typeof id !== 'string' || !id) continue;
       const row = {id, text, order: undefined};
@@ -175,6 +234,8 @@ const ChatNavAdapter = (() => {
       this.offsetHeights = new Map();
       this.aliases = new Map();
       this.apiIds = new Set();
+      this.apiText = new Map();
+      this.subs = new Map(); // question id -> first heading of its answer
       this.authoritative = false;
       this.active = undefined;
       this.scroller = null;
@@ -216,7 +277,7 @@ const ChatNavAdapter = (() => {
           this.rows = this.rows.filter((_, i) => i !== fromIdx).map(r => r.id === to ? {...r, order} : r);
         }
       }
-      for (const map of [this.offsets, this.offsetHeights, this.nodes]) {
+      for (const map of [this.offsets, this.offsetHeights, this.nodes, this.subs]) {
         if (map.has(from)) {
           if (!map.has(to)) map.set(to, map.get(from));
           map.delete(from);
@@ -252,11 +313,15 @@ const ChatNavAdapter = (() => {
       this.lastY = y;
       const prev = this.rows;
       const seen = new Set(), live = [];
+      let retitled = false;
       for (const row of fresh) {
         const id = this.claim(row);
         if (seen.has(id)) continue;
         seen.add(id);
-        live.push({...row, id});
+        // The page cannot name an attached file, so the list's label wins over the placeholder.
+        const text = (attachmentOnly.has(row.text) && this.apiText.get(id)) || row.text;
+        if (row.sub && this.subs.get(id) !== row.sub) { this.subs.set(id, row.sub); retitled = true; }
+        live.push({...row, id, text});
       }
       const snapshot = live.map(plain);
       let next;
@@ -269,7 +334,7 @@ const ChatNavAdapter = (() => {
         next = merge(this.rows, snapshot, dir);
         if(next.length && next.every(r=>Number.isInteger(r.order)))next.sort((a,b)=>a.order-b.order);
       }
-      const changed = next.length !== prev.length ||
+      const changed = retitled || next.length !== prev.length ||
         next.some(({id, text}, i) => id !== prev[i]?.id || text !== prev[i]?.text);
       this.mounted=live.map(({id,node})=>[id,node]);
       this.nodes=new Map(this.mounted);
@@ -280,6 +345,7 @@ const ChatNavAdapter = (() => {
     // Adopt the full API list as the source of truth for membership and order.
     adopt(fetched) {
       this.apiIds = new Set(fetched.map(r => r.id));
+      this.apiText = new Map(fetched.map(r => [r.id, r.text]));
       for (const r of fetched) {
         for (const k of [r.id, ...(Array.isArray(r.aliases) ? r.aliases : [])]) {
           if (typeof k !== 'string' || !k) continue;
@@ -296,12 +362,13 @@ const ChatNavAdapter = (() => {
       }), ...liveExtra];
       const keep = new Set(next.map(r => r.id));
       for (const k of [...this.offsets.keys()]) if (!keep.has(k)) { this.offsets.delete(k); this.offsetHeights.delete(k); }
+      for (const r of fetched) if (r.sub) this.subs.set(r.id, r.sub); else this.subs.delete(r.id);
       this.rows = next;
       this.authoritative = true;
       return next;
     }
   }
 
-  return {extract,parseConversation,fetchConversation,merge,user,QuestionIndex};
+  return {tidy,firstHeading,extract,parseConversation,fetchConversation,merge,user,QuestionIndex};
 })();
 if(typeof module!=='undefined')module.exports=ChatNavAdapter;

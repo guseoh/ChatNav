@@ -24,9 +24,13 @@ async function load(){
     const row=document.createElement('button'),number=document.createElement('span'),label=document.createElement('em');
     number.textContent=String(i+1).padStart(2,'0');
     label.textContent=item.text;
-    row.title=item.text;
+    row.title=item.sub?item.text+'\n'+item.sub:item.text;
     if(item.current){row.setAttribute('aria-current','true');current=row}
-    row.append(number,label);
+    if(item.sub){
+      const body=document.createElement('div'),sub=document.createElement('small');
+      sub.textContent=item.sub;body.className='titled';
+      body.append(label,sub);row.append(number,body);
+    }else row.append(number,label);
     row.onclick=()=>{
       chrome.tabs.sendMessage(tabId,{type:'chatnav:jump',path:state.path,key:item.key})?.catch?.(()=>{});
       window.close();
