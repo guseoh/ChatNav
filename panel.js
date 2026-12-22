@@ -10,6 +10,7 @@ button:hover{background:var(--hover)}:focus-visible{outline:2px solid var(--focu
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
 [hidden]{display:none!important}
 aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%);z-index:2147483600}
+aside{right:54px}
 aside{display:flex;flex-direction:column;background:var(--panel);width:min(var(--w),94vw);max-height:min(78vh,720px);border:1px solid var(--edge);border-radius:14px;padding:8px;box-shadow:0 12px 40px #0000002e;font-size:13px;overflow:hidden}
 .head{display:flex;align-items:center;gap:2px;padding:0 0 0 6px;min-height:34px;flex:none}
 .head b{font-size:14px;font-weight:600;white-space:nowrap}
@@ -46,7 +47,8 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
 #tip{position:fixed;right:60px;z-index:2147483601;max-width:280px;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:8px;padding:5px 10px;font-size:12px;line-height:1.5;box-shadow:0 6px 20px #0003;pointer-events:none;transform:translateY(-50%);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #tip b{color:var(--bar);font-weight:600;margin-right:6px;font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:reduce){#list .busy::after{animation-duration:2.4s}}
-@media(max-width:550px){nav{right:1px}#tip{display:none}}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="head"><b>내 질문</b><span id="count"></span><button id="back" class="icon" hidden title="이전 위치로 돌아가기" aria-label="이전 위치로 돌아가기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button id="pin" class="icon" title="패널 고정" aria-label="패널 고정" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5 20.5 9.5l-3 1.5-3.5 3.5-.5 4.5-8-8 4.5-.5L13.5 7z"/><path d="M8.5 15.5 3.5 20.5"/></svg></button><button id="closeBtn" class="icon" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><div class="steps"><button id="prevBtn" class="icon" title="이전 질문" aria-label="이전 질문"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button><button id="nextBtn" class="icon" title="다음 질문" aria-label="다음 질문"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div><button id="scanBtn" title="전체 질문 목록을 다시 불러옵니다">전체 탐색</button></div></aside><div id="tip" role="tooltip" hidden></div>
+:host(.float) #tip{right:calc(var(--w) + 60px)}
+@media(max-width:550px){nav{right:1px}aside{right:41px;width:min(var(--w),calc(100vw - 46px))}#tip{display:none}}</style><nav aria-label="빠른 이동"></nav><aside><div id="grip"></div><div class="head"><b>내 질문</b><span id="count"></span><button id="back" class="icon" hidden title="이전 위치로 돌아가기" aria-label="이전 위치로 돌아가기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button id="pin" class="icon" title="패널 고정" aria-label="패널 고정" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5 20.5 9.5l-3 1.5-3.5 3.5-.5 4.5-8-8 4.5-.5L13.5 7z"/><path d="M8.5 15.5 3.5 20.5"/></svg></button><button id="closeBtn" class="icon" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><input id="query" type="search" placeholder="질문 검색" aria-label="질문 검색"><div id="list"></div><div class="foot"><span id="status" role="status"></span><div class="steps"><button id="prevBtn" class="icon" title="이전 질문" aria-label="이전 질문"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button><button id="nextBtn" class="icon" title="다음 질문" aria-label="다음 질문"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div><button id="scanBtn" title="전체 질문 목록을 다시 불러옵니다">전체 탐색</button></div></aside><div id="tip" role="tooltip" hidden></div>
 `;
  const $=s=>shadow.querySelector(s), tip=$('#tip'), panel=$('aside'), rail=$('nav'), list=$('#list'), search=$('#query'), pin=$('#pin'), status=$('#status'), scanBtn=$('#scanBtn');
  let mode='mini',width=284,timer,job,raf,scrollScan,layout,previous,lastJumpFailed=false,pendingId,failedId,jumpSeq=0;
@@ -57,7 +59,7 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const cid=cidOf();
    if(!cid||typeof ChatNavAdapter.fetchConversation!=='function')return null;
    const targetPath=index.path;
-   const fetched=await ChatNavAdapter.fetchConversation(cid);
+   const fetched=await ChatNavAdapter.fetchConversation(cid,index.mounted.map(([id])=>id));
    if(!fetched?.length||index.path!==targetPath)return null;
    index.adopt(fetched);
    if(!host.isConnected){document.body.append(host);fit()}
@@ -65,13 +67,46 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    draw();
    return fetched;
  }
+ // A question on screen that the loaded list lacks, anywhere but at its end, means the conversation
+ // changed under it (an edit, another version). Reload the list, a few times in case the server lags.
+ // A question just sent only extends the list, so it costs no download.
+ const unlisted=new Set();let syncTimer;
+ function missing(){
+   let tail=index.rows.length;
+   while(tail&&!index.apiIds.has(index.rows[tail-1].id))tail--;
+   const appended=new Set(index.rows.slice(tail).map(r=>r.id));
+   return index.mounted.map(([id])=>id).filter(id=>typeof id==='string'&&!index.apiIds.has(id)&&!appended.has(id));
+ }
+ function reconcile(){
+   if(!index.authoritative)return;
+   for(const id of unlisted)if(index.apiIds.has(id))unlisted.delete(id);
+   const added=missing().filter(id=>!unlisted.has(id));
+   if(!added.length)return;
+   for(const id of added)unlisted.add(id);
+   resync(0);
+ }
+ function resync(attempt){
+   clearTimeout(syncTimer);
+   syncTimer=setTimeout(async()=>{
+     if(nav.busy){resync(attempt);return}
+     const path=index.path;
+     await loadAllFromApi();
+     // A reload that lags keeps the new question at the end, so look for it by id.
+     if(index.path===path&&attempt<2&&index.mounted.some(([id])=>unlisted.has(id)&&!index.apiIds.has(id)))resync(attempt+1);
+   },[800,3000,8000][attempt]);
+ }
  const nav=ChatNavTravel.createNavigator(index,{
    scan,
    loadAll:loadAllFromApi,
    onStart:()=>{clearTimeout(timer);lock.release()},
    report:message=>{status.textContent=message},
    beforeLand:()=>{},
-   onLand:id=>{lock.land(id);if(mode==='float')show('mini',false);track();flash(id)},
+   onLand:id=>{
+     lock.land(id);
+     // Stepping with ∧ ∨ keeps the floating panel up, so the next press has a button to hit.
+     if(mode==='float'&&!(stepping&&(panel.matches(':hover')||shadow.activeElement?.matches?.(':focus-visible'))))show('mini',false);
+     track();flash(id);persist();
+   },
    onFail:id=>{failedId=id;lastJumpFailed=true;syncScanTitle();status.textContent='질문 위치를 찾지 못했어요.';decorate()}
  });
  const {stop,travel}=nav;
@@ -86,8 +121,9 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  }
  function show(next,cancel=true){
    if(cancel&&next==='mini')stop();clearTimeout(timer);mode=next;
-   panel.hidden=mode==='mini';rail.hidden=!panel.hidden;if(tip)tip.hidden=true;
-   host.classList.toggle('pinned',mode==='pin');
+   // The floating panel opens beside the rail, so the ticks stay where the pointer found them.
+   panel.hidden=mode==='mini';rail.hidden=mode==='pin';if(tip)tip.hidden=true;
+   host.classList.toggle('pinned',mode==='pin');host.classList.toggle('float',mode==='float');
    const pinned=mode==='pin';
    pin.title=pin.ariaLabel=pinned?'고정 해제':'패널 고정';pin.ariaPressed=String(pinned);
    fit();track();
@@ -148,11 +184,48 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    if(index.rows.length)persist();
    loadAllFromApi();
  }
+ // Where you were, as "this far into that turn": pixels alone drift when content above changes.
+ const anchorAttrs=['data-message-id','data-turn-id','data-turn-key','data-testid'];
+ const anchorSelector='[data-message-id],[data-turn-id],[data-turn-key],[data-testid^="conversation-turn-"]';
+ const viewTop=el=>el===document.scrollingElement?0:el.getBoundingClientRect?.().top||0;
+ function capture(el){
+   const point={y:el.scrollTop};
+   if(!globalThis.CSS?.escape||!el.querySelectorAll)return point;
+   const line=viewTop(el)+80;
+   let hit;
+   for(const n of el.querySelectorAll(anchorSelector)){
+     const r=n.getBoundingClientRect();
+     if(!r.height)continue;
+     if(r.top>line){hit??=n;break}
+     if(r.bottom>line)hit=n;
+   }
+   const attr=hit&&anchorAttrs.find(a=>hit.getAttribute(a));
+   if(attr){
+     point.selector='['+attr+'="'+CSS.escape(hit.getAttribute(attr))+'"]';
+     point.offset=hit.getBoundingClientRect().top-viewTop(el);
+   }
+   return point;
+ }
+ let undoSeq=0;
  function undo(){
    const point=historyStack.pop();
-   if(!Number.isFinite(point))return;
+   if(!point)return;
    stop();lock.release();back.hidden=!historyStack.length;
-   nav.container().scrollTo({top:point,behavior:'instant'});
+   const el=nav.container(),mine=++undoSeq,jumps=jumpSeq,path=index.path;
+   const align=()=>{
+     const n=point.selector&&document.querySelector(point.selector);
+     if(!n?.isConnected)return false;
+     const delta=n.getBoundingClientRect().top-viewTop(el)-point.offset;
+     if(Math.abs(delta)>1)el.scrollBy({top:delta,behavior:'instant'});
+     return true;
+   };
+   if(!align()){el.scrollTo({top:point.y,behavior:'instant'});align()}
+   // The turn may mount, or content above it settle, a moment later.
+   let expected=el.scrollTop;
+   for(const ms of [150,450])setTimeout(()=>{
+     if(mine!==undoSeq||jumps!==jumpSeq||path!==index.path||Math.abs(el.scrollTop-expected)>2)return;
+     align();expected=el.scrollTop;
+   },ms);
    schedule();
  }
  back.onclick=undo;
@@ -168,13 +241,13 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    if(scanBtn)scanBtn.title=index.rows.length&&(lastJumpFailed||index.authoritative)?'스크롤하며 모든 질문의 위치를 다시 확인합니다':'전체 질문 목록을 다시 불러옵니다';
  }
  if(scanBtn)scanBtn.onclick=()=>{search.value='';draw();fullScan()};
- let pendingOrigin;
- async function jump(id){
+ let pendingOrigin,stepping=false;
+ async function jump(id,fromStep=false){
    route();
    const wasBusy=nav.busy;
-   stop();
+   stop();stepping=fromStep;
    if(job||!index.nodes.get(id)?.isConnected)scan();
-   if(!wasBusy||!Number.isFinite(pendingOrigin))pendingOrigin=nav.container(index.nodes.get(id)).scrollTop;
+   if(!wasBusy||!pendingOrigin)pendingOrigin=capture(nav.container(index.nodes.get(id)));
    const start=pendingOrigin;
    const seq=++jumpSeq;
    pendingId=id;failedId=undefined;decorate();
@@ -217,14 +290,24 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
      return true;
    }
  });
- window.addEventListener('wheel',e=>{
-   if(e.target!==host)lock.release();
-   if(nav.busy&&e.target!==host){stop();status.textContent='탐색 중단'}
- },{capture:true,passive:true});
- // Explicit user scrolling always wins over the post-landing highlight lock.
- window.addEventListener('touchstart',e=>{if(e.target!==host)lock.release()},{capture:true,passive:true});
+ // Explicit user scrolling stops a running jump or scan, and wins over the post-landing highlight lock.
+ function interrupt(){stop();status.textContent='탐색 중단'}
+ function userScroll(e){
+   if(e.target===host)return;
+   lock.release();
+   if(nav.busy)interrupt();
+ }
+ window.addEventListener('wheel',userScroll,{capture:true,passive:true});
+ window.addEventListener('touchstart',userScroll,{capture:true,passive:true});
  const scrollKeys=new Set(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ']);
- window.addEventListener('keydown',e=>{if(e.target!==host&&scrollKeys.has(e.key))lock.release()},true);
+ window.addEventListener('keydown',e=>{
+   if(e.target===host||e.isComposing)return;
+   const scrolls=scrollKeys.has(e.key);
+   if(scrolls)lock.release();
+   // In a text field those keys edit text; only Escape stops there.
+   const typing=!!e.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
+   if(nav.busy&&(e.key==='Escape'||(scrolls&&!typing)))interrupt();
+ },true);
  const idleStatus=()=>index.rows.length?'불러온 질문 기준':'';
  const items=new Map();
  // Per-row jump state: a spinner while moving, and retry actions right under a failed row.
@@ -259,9 +342,11 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  }
  function step(delta){
    if(!index.rows.length)return;
-   const pos=index.rows.findIndex(r=>r.id===index.active);
+   // Count on from the question still being travelled to, so quick presses add up.
+   const from=pendingId??index.active;
+   const pos=index.rows.findIndex(r=>r.id===from);
    const next=pos<0?(delta>0?0:index.rows.length-1):Math.max(0,Math.min(index.rows.length-1,pos+delta));
-   if(next!==pos)jump(index.rows[next].id);
+   if(next!==pos)jump(index.rows[next].id,true);
  }
  // Row elements are built once per row and reused: a search only hides and re-highlights them,
  // and a list change rebuilds just the rows whose text or position changed.
@@ -315,24 +400,28 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const fresh=ChatNavAdapter.extract(document,cidOf());
    const container=nav.container(fresh[0]?.node);
    const dirty=index.update(fresh,container,direction);
+   let moved=false;
    if(fresh.length){
      const origin=container===document.scrollingElement?0:container.getBoundingClientRect?.().top||0;
      for(const {id,node} of fresh){
        const top=node.getBoundingClientRect().top;
        // Every mounted question is measured exactly, so remember all of them: they anchor the
        // estimate for questions that are not mounted.
-       index.offsets.set(id,container.scrollTop+top-Math.max(80,origin+16));
+       const at=container.scrollTop+top-Math.max(80,origin+16);
+       if(!(Math.abs(index.offsets.get(id)-at)<=2))moved=true;
+       index.offsets.set(id,at);
        index.offsetHeights?.set(id,container.scrollHeight);
      }
    }
-   if(dirty)persist();
+   if(dirty||moved)persist();
    if(index.rows.length&&!host.isConnected){document.body.append(host);fit()}
    if(dirty)draw();else track();
+   reconcile();
  }
  function schedule(){if(!job)job=setTimeout(scan,120)}
  function route(){
    if(index.path===location.pathname)return;
-   stop();lock.release();lastJumpFailed=false;failedId=pendingId=undefined;clearTimeout(cacheTimer);clearTimeout(scrollScan);pageToken.clear();historyStack.length=0;back.hidden=true;
+   stop();lock.release();lastJumpFailed=false;failedId=pendingId=undefined;clearTimeout(cacheTimer);clearTimeout(scrollScan);clearTimeout(syncTimer);unlisted.clear();pageToken.clear();historyStack.length=0;back.hidden=true;
    index.reset(location.pathname);restore();search.value='';host.remove();fit();draw();schedule();
  }
  const observer=new MutationObserver(changes=>{
@@ -356,8 +445,9 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  },true);
  window.addEventListener('resize',fit);
  rail.onkeydown=e=>{if(e.key==='ArrowLeft'){show('float');search.focus()}};
- rail.onmouseenter=()=>{clearTimeout(timer);timer=setTimeout(()=>{tip.hidden=true;show('float')},450)};
- rail.onmouseleave=()=>{clearTimeout(timer);tip.hidden=true};
+ const closeSoon=()=>{if(!nav.busy&&mode==='float'&&shadow.activeElement!==search)timer=setTimeout(()=>show('mini'),280)};
+ rail.onmouseenter=()=>{clearTimeout(timer);if(mode==='mini')timer=setTimeout(()=>{tip.hidden=true;show('float')},450)};
+ rail.onmouseleave=()=>{clearTimeout(timer);tip.hidden=true;closeSoon()};
  // Hovering a tick previews its question; resting on the rail opens the panel.
  rail.onmouseover=e=>{
    const b=e.target?.closest?.('button');
@@ -371,7 +461,7 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    tip.hidden=false;
  };
  panel.onmouseenter=()=>clearTimeout(timer);
- panel.onmouseleave=()=>{if(!nav.busy&&mode==='float'&&shadow.activeElement!==search)timer=setTimeout(()=>show('mini'),280)};
+ panel.onmouseleave=closeSoon;
  $('#prevBtn').onclick=()=>step(-1);
  $('#nextBtn').onclick=()=>step(1);
  pin.onclick=()=>{show(mode==='pin'?'float':'pin');save()};
@@ -379,10 +469,11 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  // Coalesce keystrokes that queue up behind a redraw into a single redraw.
  let searchTimer=0;
  search.oninput=()=>{if(searchTimer)return;searchTimer=setTimeout(()=>{searchTimer=0;draw()},0)};
- shadow.onkeydown=e=>{
+ // A ShadowRoot has no onkeydown property, so this has to be a listener.
+ shadow.addEventListener?.('keydown',e=>{
    if(e.isComposing)return;
    if(e.key==='Enter'&&shadow.activeElement===search){if(searchTimer){clearTimeout(searchTimer);searchTimer=0;draw()}items.values().next().value?.click()}
-   if(e.key==='Escape'){e.stopPropagation();if(search.value){search.value='';draw()}else{show('mini');save()}}};
+   if(e.key==='Escape'){e.stopPropagation();if(nav.busy){interrupt()}else if(search.value){search.value='';draw()}else{show('mini');save()}}});
  const grip=$('#grip');
  grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);
  grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId)){width=Math.min(440,Math.max(240,innerWidth-e.clientX));fit()}};

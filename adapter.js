@@ -34,19 +34,38 @@ const ChatNavAdapter = (() => {
     }
     return [...items.values()];
   }
-  // Parse ChatGPT /backend-api/conversation/<cid> payload along the active branch.
-  function parseConversation(data) {
+  function ancestry(mapping, leaf) {
+    const ids = new Set();
+    for (let cur = leaf; cur && !ids.has(cur) && mapping[cur]; cur = mapping[cur].parent) ids.add(cur);
+    return [...ids];
+  }
+  // The server's current branch, unless the page shows another one: switching between the versions
+  // of an edited question happens in the page only. `shown` lists message ids in page order.
+  function leafFor(data, shown) {
+    const mapping = data.mapping;
+    let node;
+    for (let i = shown.length - 1; i >= 0 && !node; i--) {
+      const key = mapping[shown[i]] ? shown[i] : Object.keys(mapping).find(k => mapping[k].message?.id === shown[i]);
+      if (mapping[key]?.message?.author?.role === 'user') node = key;
+    }
+    if (!node || ancestry(mapping, data.current_node).includes(node)) return data.current_node;
+    const seen = new Set();
+    while (!seen.has(node)) {
+      seen.add(node);
+      const child = mapping[node].children?.at(-1);
+      if (!mapping[child]) break;
+      node = child;
+    }
+    return node;
+  }
+  // Parse ChatGPT /backend-api/conversation/<cid> payload along one branch.
+  function parseConversation(data, shown = []) {
     const mapping = data?.mapping;
     if (!mapping || typeof mapping !== 'object') return [];
-    const chain = [];
-    const seen = new Set();
-    let cur = data.current_node;
-    while (cur && !seen.has(cur) && mapping[cur]) {
-      seen.add(cur);
-      chain.push(mapping[cur]);
-      cur = mapping[cur].parent;
-    }
-    chain.reverse();
+    return rowsAlong(mapping, leafFor(data, shown));
+  }
+  function rowsAlong(mapping, leaf) {
+    const chain = ancestry(mapping, leaf).reverse().map(id => mapping[id]);
     const rows = [];
     for (const entry of chain) {
       const msg = entry?.message;
@@ -70,6 +89,7 @@ const ChatNavAdapter = (() => {
   // conversation that overlap share one request instead of downloading the JSON again.
   let session = {token: null, at: 0};
   const inflight = new Map();
+  const parsed = new WeakMap();
   async function accessToken(force) {
     if (!force && session.token && Date.now() - session.at < 5 * 60e3) return session.token;
     const res = await fetch('/api/auth/session', {credentials: 'include'});
@@ -77,8 +97,7 @@ const ChatNavAdapter = (() => {
     session = {token, at: Date.now()};
     return token;
   }
-  async function fetchConversation(cid) {
-    if (!cid || typeof fetch !== 'function') return null;
+  function download(cid) {
     if (inflight.has(cid)) return inflight.get(cid);
     const job = (async () => {
       try {
@@ -90,9 +109,7 @@ const ChatNavAdapter = (() => {
         let res = await get(token);
         // A reused token may have expired: refresh it once.
         if ((res.status === 401 || res.status === 403) && token) res = await get(await accessToken(true));
-        if (!res.ok) return null;
-        const rows = parseConversation(await res.json());
-        return rows.length ? rows : null;
+        return res.ok ? await res.json() : null;
       } catch {
         return null;
       } finally {
@@ -101,6 +118,21 @@ const ChatNavAdapter = (() => {
     })();
     inflight.set(cid, job);
     return job;
+  }
+  async function fetchConversation(cid, shown = []) {
+    if (!cid || typeof fetch !== 'function') return null;
+    const data = await download(cid);
+    if (!data?.mapping || typeof data.mapping !== 'object') return null;
+    try {
+      const leaf = leafFor(data, shown);
+      if (!parsed.has(data)) parsed.set(data, new Map());
+      const branches = parsed.get(data);
+      if (!branches.has(leaf)) branches.set(leaf, rowsAlong(data.mapping, leaf));
+      const rows = branches.get(leaf);
+      return rows.length ? rows : null;
+    } catch {
+      return null;
+    }
   }
 
   // A DOM snapshot is partial. Only a conversation switch resets the index.
@@ -127,6 +159,7 @@ const ChatNavAdapter = (() => {
     return result;
   }
   const plain = ({id, text, order}) => ({id, text, order});
+  const positional = key => /^conversation-turn-\d+$/.test(key);
   // Keep the question history separate from transient page nodes.
   // API rows (message UUID) and DOM rows (turn key fallback) can name the same question,
   // so every known identifier maps to one canonical row id.
@@ -199,8 +232,13 @@ const ChatNavAdapter = (() => {
       const keys = [row.id, ...(Array.isArray(row.aliases) ? row.aliases : [])].filter(k => typeof k === 'string' && k);
       if (!keys.length) return row.id;
       const known = this.rowIds();
-      const hits = [...new Set(keys.map(k => this.aliases.has(k) ? this.aliases.get(k) : known.has(k) ? k : undefined)
-        .filter(k => k !== undefined))];
+      const find = list => list.map(k => this.aliases.has(k) ? this.aliases.get(k) : known.has(k) ? k : undefined)
+        .filter(k => k !== undefined);
+      // A conversation-turn number names a place, not a message: an edited question takes over the
+      // number of the one it replaced. It links rows only while one side has no identity of its own.
+      const own = keys.filter(k => !positional(k)), mine = find(own);
+      const byPlace = find(keys.filter(positional)).filter(h => !own.length || positional(h) || mine.includes(h));
+      const hits = [...new Set([...mine, ...byPlace])];
       const id = hits.find(h => this.apiIds.has(h)) ?? hits.find(h => known.has(h)) ?? hits[0] ?? row.id;
       for (const other of hits) if (other !== id) this.fold(other, id);
       for (const k of keys) this.aliases.set(k, id);
