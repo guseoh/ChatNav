@@ -1,8 +1,29 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
-const {execFile}=require('node:child_process');
+const {spawn}=require('node:child_process');
 const {QuestionIndex}=require('../adapter.js');
 const chrome=process.env.CHROME_BIN||'/usr/bin/google-chrome';
+const pause=ms=>new Promise(done=>setTimeout(done,ms));
+// Load a page in headless Chrome on the real clock and return what it writes to <output>. Virtual time
+// can stop producing frames, and then the list's follow-up on the next frame never runs.
+async function outputOf(url,profile){
+ const browser=spawn(chrome,['--headless','--disable-gpu','--window-size=1300,900','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']);
+ let failed,socket;browser.on('error',e=>failed=e);
+ const closed=new Promise(done=>browser.on('close',done));
+ const until=async get=>{for(const end=Date.now()+60000;Date.now()<end;await pause(100)){
+   if(failed)throw failed;const value=await get();if(value)return value}throw new Error('Chrome did not answer')};
+ try{
+  const port=await until(()=>{try{return fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split('\n')[0]}catch{}});
+  const page=await until(async()=>(await (await fetch('http://127.0.0.1:'+port+'/json')).json()).find(t=>t.type==='page'));
+  socket=new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((done,fail)=>{socket.onopen=done;socket.onerror=fail});
+  let id=0;const waiting=new Map();
+  socket.onmessage=e=>{const m=JSON.parse(e.data);waiting.get(m.id)?.(m.result)};
+  const call=(method,params)=>new Promise(done=>{waiting.set(++id,done);socket.send(JSON.stringify({id,method,params}))});
+  await call('Page.navigate',{url});
+  return await until(async()=>(await call('Runtime.evaluate',{expression:"document.querySelector('output')?.textContent",returnByValue:true})).result?.value);
+ }finally{socket?.close();browser.kill();await closed}
+}
 test('the worker reads every stored conversation once, not on each store',async()=>{
  let send,close,full=0;
  // Left by an earlier run of the worker: it still counts toward the limit and is dropped first.
@@ -73,8 +94,7 @@ test('Chrome: long and short lists fill the panel, and every match ends up marke
  </script>`;
  const file=path.join(tmp,'test.html');
  fs.writeFileSync(file,html);
- const dom=await new Promise((done,fail)=>execFile(chrome,['--headless','--disable-gpu','--window-size=1300,900','--user-data-dir='+path.join(tmp,'profile'),'--virtual-time-budget=8000','--dump-dom','file://'+(process.platform==='win32'?'/':'')+file.replace(/\\/g,'/')],{encoding:'utf8',timeout:90000,maxBuffer:1e8},(e,stdout)=>e?fail(e):done(stdout)));
- const result=dom.match(/<output>(.*?)<\/output>/)?.[1];
+ const result=await outputOf('file://'+(process.platform==='win32'?'/':'')+file.replace(/\\/g,'/'),path.join(tmp,'profile'));
  assert.deepEqual(JSON.parse(result),{pinned:true,floating:[0,true],all:300,few:[3,true,true],cleared:[0,0],current:[true,true],active:1});
- }finally{fs.rmSync(tmp,{recursive:true,force:true})}
+ }finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
 });
