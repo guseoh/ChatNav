@@ -9,8 +9,9 @@ button,input{font:inherit;color:inherit;background:transparent;border:0;border-r
 button:hover{background:var(--hover)}:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
 [hidden]{display:none!important}
-aside,nav{position:fixed;right:14px;top:50%;transform:translateY(-50%);z-index:2147483600}
+aside,nav{contain:content;position:fixed;right:14px;top:50%;transform:translateY(-50%);z-index:2147483600}
 aside{right:54px}
+:host(.long) aside{height:min(78vh,720px)}:host(.long) #list,:host(.pinned) #list{contain:strict}
 aside{display:flex;flex-direction:column;background:var(--panel);width:min(var(--w),94vw);max-height:min(78vh,720px);border:1px solid var(--edge);border-radius:14px;padding:8px;box-shadow:0 12px 40px #0000002e;font-size:13px;overflow:hidden}
 .head{display:flex;align-items:center;gap:2px;padding:0 0 0 6px;min-height:34px;flex:none}
 .head b{font-size:14px;font-weight:600;white-space:nowrap}
@@ -34,11 +35,11 @@ mark{background:var(--mark);color:inherit;border-radius:2px}
 #status{display:block;padding:2px 6px;font-size:11px;min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #scanBtn{font-size:11px;padding:3px 8px;white-space:nowrap;flex-shrink:0}
 nav{max-height:78vh;overflow:auto;scrollbar-width:none}
-nav button{display:block;width:40px;height:16px;padding:0 6px;border-radius:4px}
+nav button{contain:strict;display:block;width:40px;height:16px;padding:0 6px;border-radius:4px}
 nav button:after{content:'';display:block;margin-left:auto;height:2px;border-radius:4px;background:var(--muted);width:13px;opacity:.7}
 nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;background:var(--bar);height:3px;opacity:1}
 #grip{touch-action:none}
-:host(.pinned) aside{top:60px;bottom:0;right:0;transform:none;max-height:none;border-radius:0;border-width:0 0 0 1px;box-shadow:none}
+:host(.pinned) aside{height:auto;top:60px;bottom:0;right:0;transform:none;max-height:none;border-radius:0;border-width:0 0 0 1px;box-shadow:none}
 @media(min-width:900px){:host(.pinned) #grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:ew-resize}}
 #list{position:relative}
 #list .busy::after{content:'';flex:none;align-self:center;margin-left:auto;width:11px;height:11px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
@@ -133,28 +134,35 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    pin.title=pin.ariaLabel=pinned?'고정 해제':'패널 고정';pin.ariaPressed=String(pinned);
    fit();track();
    const hit=items.get(marked);
-   if(hit)list.scrollTop=hit.offsetTop-list.offsetTop-list.clientHeight/2;
+   if(hit&&next!=='mini'){list.scrollTop=hit.offsetTop-list.offsetTop-list.clientHeight/2;follow()}
  }
  let marked;
  const controls=new Map(),countEl=$('#count');
+ // Rewriting the same text still replaces the text node and dirties the layout.
+ const setText=(el,text)=>{if(el.textContent!==text)el.textContent=text};
  // Header shows where you are ("7 / 29"), or how many match while searching.
  function syncCount(){
    const total=index.rows.length;
-   if((search.value||'').trim()){countEl.textContent=items.size+'개 일치';return}
-   const pos=index.rows.findIndex(r=>r.id===index.active);
-   countEl.textContent=total?(pos>=0?pos+1:'-')+' / '+total:'';
+   if((search.value||'').trim()){setText(countEl,items.size+'개 일치');return}
+   const pos=index.positionOf(index.active);
+   setText(countEl,total?(pos>=0?pos+1:'-')+' / '+total:'');
  }
- function track(){
+ // Geometry is read, and the lists scrolled, before anything here is written: a read after a write
+ // makes the browser lay the page out twice in one frame.
+ function track(redrawn){
    if(lock.id!==undefined){const ln=index.resolveNode(lock.id);const lt=ln?.isConnected?ln.getBoundingClientRect().top:NaN;if(!Number.isFinite(lt)||lt<-150||lt>=innerHeight)lock.release()}
-   index.active=lock.id!==undefined?lock.id:ChatNavTravel.trackPosition(index);
-   syncCount();
-   if(marked===index.active)return;
-   for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
-   marked=index.active;
-   for(const b of controls.get(marked)||[])b.classList.toggle('on',true);
-   const [railBtn]=controls.get(marked)||[];
+   // Typing in the search box moves nothing on the page: keep the question already found.
+   if(redrawn!=='search'||index.active===undefined)index.active=lock.id!==undefined?lock.id:ChatNavTravel.trackPosition(index);
+   if(!redrawn&&marked===index.active){syncCount();return}
+   const [railBtn]=controls.get(index.active)||[];
    if(railBtn&&!rail.hidden)reveal(rail,railBtn);
-   if(!panel.hidden&&!list.matches?.(':hover'))reveal(list,items.get(marked));
+   if(!panel.hidden&&!list.matches?.(':hover')&&(reveal(list,items.get(index.active))||redrawn))follow();
+   if(marked!==index.active){
+     for(const b of controls.get(marked)||[])b.classList.toggle('on',false);
+     marked=index.active;
+     for(const b of controls.get(marked)||[])b.classList.toggle('on',true);
+   }
+   syncCount();
  }
  const back=$('#back'), historyStack=[];
  let epoch=0,cacheTimer,hydrating=false;
@@ -189,48 +197,11 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    if(index.rows.length)persist();
    loadAllFromApi();
  }
- // Where you were, as "this far into that turn": pixels alone drift when content above changes.
- const anchorAttrs=['data-message-id','data-turn-id','data-turn-key','data-testid'];
- const anchorSelector='[data-message-id],[data-turn-id],[data-turn-key],[data-testid^="conversation-turn-"]';
- const viewTop=el=>el===document.scrollingElement?0:el.getBoundingClientRect?.().top||0;
- function capture(el){
-   const point={y:el.scrollTop};
-   if(!globalThis.CSS?.escape||!el.querySelectorAll)return point;
-   const line=viewTop(el)+80;
-   let hit;
-   for(const n of el.querySelectorAll(anchorSelector)){
-     const r=n.getBoundingClientRect();
-     if(!r.height)continue;
-     if(r.top>line){hit??=n;break}
-     if(r.bottom>line)hit=n;
-   }
-   const attr=hit&&anchorAttrs.find(a=>hit.getAttribute(a));
-   if(attr){
-     point.selector='['+attr+'="'+CSS.escape(hit.getAttribute(attr))+'"]';
-     point.offset=hit.getBoundingClientRect().top-viewTop(el);
-   }
-   return point;
- }
- let undoSeq=0;
  function undo(){
    const point=historyStack.pop();
    if(!point)return;
    stop();lock.release();back.hidden=!historyStack.length;
-   const el=nav.container(),mine=++undoSeq,jumps=jumpSeq,path=index.path;
-   const align=()=>{
-     const n=point.selector&&document.querySelector(point.selector);
-     if(!n?.isConnected)return false;
-     const delta=n.getBoundingClientRect().top-viewTop(el)-point.offset;
-     if(Math.abs(delta)>1)el.scrollBy({top:delta,behavior:'instant'});
-     return true;
-   };
-   if(!align()){el.scrollTo({top:point.y,behavior:'instant'});align()}
-   // The turn may mount, or content above it settle, a moment later.
-   let expected=el.scrollTop;
-   for(const ms of [150,450])setTimeout(()=>{
-     if(mine!==undoSeq||jumps!==jumpSeq||path!==index.path||Math.abs(el.scrollTop-expected)>2)return;
-     align();expected=el.scrollTop;
-   },ms);
+   nav.restore(nav.container(),point);
    schedule();
  }
  back.onclick=undo;
@@ -252,13 +223,18 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const wasBusy=nav.busy;
    stop();stepping=fromStep;
    if(job||!index.nodes.get(id)?.isConnected)scan();
-   if(!wasBusy||!pendingOrigin)pendingOrigin=capture(nav.container(index.nodes.get(id)));
+   let from;
+   if(!wasBusy||!pendingOrigin){
+     const el=nav.container(index.nodes.get(id));
+     pendingOrigin=ChatNavTravel.capture(el);
+     from={el,point:pendingOrigin};
+   }
    const start=pendingOrigin;
    const seq=++jumpSeq;
    pendingId=id;failedId=undefined;decorate();
    const pos=index.rows.findIndex(r=>r.id===id);
    if(pos>=0)status.textContent=(pos+1)+'번 질문으로 이동 중…';
-   const ok=await travel(id);
+   const ok=await travel(id,{from});
    if(!nav.busy)pendingOrigin=undefined;
    if(seq===jumpSeq){
      pendingId=undefined;decorate();
@@ -299,14 +275,18 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  function interrupt(){stop();status.textContent='탐색 중단'}
  function userScroll(e){
    if(e.target===host)return;
-   lock.release();
+   lock.release();nav.release();
    if(nav.busy)interrupt();
  }
  window.addEventListener('wheel',userScroll,{capture:true,passive:true});
  window.addEventListener('touchstart',userScroll,{capture:true,passive:true});
+ window.addEventListener('pointerdown',e=>{if(e.target!==host)nav.release()},true);
  const scrollKeys=new Set(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ']);
  window.addEventListener('keydown',e=>{
-   if(e.target===host||e.isComposing)return;
+   if(e.target===host)return;
+   // Clicking or typing means the reader has moved on: stop holding the last position.
+   nav.release();
+   if(e.isComposing)return;
    const scrolls=scrollKeys.has(e.key);
    if(scrolls)lock.release();
    // In a text field those keys edit text; only Escape stops there.
@@ -316,11 +296,13 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  const idleStatus=()=>index.rows.length?'불러온 질문 기준':'';
  const items=new Map();
  // Per-row jump state: a spinner while moving, and retry actions right under a failed row.
+ let retryBox,decorated=[];
  function decorate(){
-   for(const el of [...list.querySelectorAll('.retry')])el.remove();
-   for(const b of [...list.querySelectorAll('.busy,.fail')])b.classList.remove('busy','fail');
-   items.get(pendingId)?.classList.add('busy');
-   const failed=items.get(failedId);
+   retryBox?.remove();retryBox=undefined;
+   for(const b of decorated)b.classList.remove('busy','fail');
+   const pending=items.get(pendingId),failed=items.get(failedId);
+   decorated=[pending,failed].filter(Boolean);
+   pending?.classList.add('busy');
    if(!failed)return;
    failed.classList.add('fail');
    const box=document.createElement('div'),note=document.createElement('span'),retry=document.createElement('button'),walk=document.createElement('button');
@@ -329,7 +311,7 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const id=failedId;
    retry.onclick=()=>jump(id);
    walk.onclick=()=>{search.value='';draw();fullScan()};
-   box.append(note,retry,walk);failed.after(box);
+   box.append(note,retry,walk);failed.after(box);retryBox=box;
  }
  // Briefly ring the question bubble you landed on, without changing page styles.
  function flash(id){
@@ -338,12 +320,28 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    const c=host.classList.contains('light')?'37,99,235':'96,165,250';
    try{n.animate([{boxShadow:'0 0 0 3px rgba('+c+',.85)'},{boxShadow:'0 0 0 3px rgba('+c+',0)'}],{duration:1400,easing:'ease-out'})}catch{}
  }
- // Scroll a list so the element stays visible, without touching the page scroll.
+ // Rows out of view have an estimated height. Once they show, their real one can push the current
+ // question back out. That happens after a frame is drawn, so look again until two frames in a row
+ // needed no correction.
+ let following;
+ function follow(still=0,tries=8){
+   if(typeof requestAnimationFrame!=='function')return;
+   if(following)cancelAnimationFrame(following);
+   following=requestAnimationFrame(()=>{
+     following=0;
+     if(panel.hidden||list.matches(':hover'))return;
+     still=reveal(list,items.get(index.active))?0:still+1;
+     if(still<2&&tries>1)follow(still,tries-1);
+   });
+ }
+ // Scroll a list so the element stays visible, without touching the page scroll. True if it scrolled.
  function reveal(box,el){
-   if(!el||!box.clientHeight)return;
-   const top=el.offsetTop,bottom=top+el.offsetHeight;
-   if(top<box.scrollTop)box.scrollTop=top-8;
-   else if(bottom>box.scrollTop+box.clientHeight)box.scrollTop=bottom-box.clientHeight+8;
+   if(!el||!box.clientHeight)return false;
+   const top=el.offsetTop,bottom=top+el.offsetHeight,at=box.scrollTop;
+   if(top<at)box.scrollTop=top-8;
+   else if(bottom>at+box.clientHeight)box.scrollTop=bottom-box.clientHeight+8;
+   else return false;
+   return box.scrollTop!==at;
  }
  function step(delta){
    if(!index.rows.length)return;
@@ -368,7 +366,7 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
      small=document.createElement('small');small.textContent=sub;
      body.append(em,small);item.append(n,body);
    }else item.append(n,em);
-   return {rail:railBtn,item,em,small,text,sub,lower:text.toLowerCase(),subLower:sub?.toLowerCase(),i,term:''};
+   return {rail:railBtn,item,em,small,text,sub,lower:text.toLowerCase(),subLower:sub?.toLowerCase(),i,term:'',shown:true};
  }
  function build(){
    for(const b of controls.get(marked)||[])b.classList.remove('on');
@@ -379,7 +377,7 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
      if(!r||r.text!==text||r.sub!==sub||r.i!==i)r=makeRow(id,text,sub,i);
      next.set(id,r);railKids.push(r.rail);listKids.push(r.item);
    });
-   rowEls=next;builtFor=index.rows;
+   rowEls=next;builtFor=index.rows;marked=undefined;
    controls.clear();
    for(const [id,r] of rowEls)controls.set(id,[r.rail,r.item]);
    rail.replaceChildren(...railKids);list.replaceChildren(...listKids);
@@ -390,29 +388,42 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
    mark.textContent=text.slice(at,at+length);
    el.replaceChildren(text.slice(0,at),mark,text.slice(at+length));
  }
- function draw(){
-   const scroll=list.scrollTop,miniScroll=rail.scrollTop;
-   if(builtFor!==index.rows)build();
-   marked=undefined;items.clear();
-   for(const el of [...list.querySelectorAll('.retry')])el.remove();
+ // Long result lists: mark the first rows now and the rest right after, in slices the next key can cancel.
+ let markTimer;
+ function markRows(rows,term,budget){
+   clearTimeout(markTimer);
+   for(const r of rows.splice(0,budget)){
+     r.term=term;
+     highlight(r.em,r.text,term?r.lower.indexOf(term):-1,term.length);
+     if(r.small)highlight(r.small,r.sub,term?r.subLower.indexOf(term):-1,term.length);
+   }
+   if(rows.length)markTimer=setTimeout(()=>markRows(rows,term,150),0);
+ }
+ function draw(cause){
+   // Only replacing the rows loses the scroll position; reading it lays the page out.
+   const rebuild=builtFor!==index.rows,keep=rebuild&&rowEls.size>0;
+   const scroll=keep?list.scrollTop:0,miniScroll=keep?rail.scrollTop:0;
+   if(rebuild)build();
+   items.clear();
    const term=search.value.trim().toLowerCase();
    list.classList?.toggle('searching',!!term);
+   const stale=[];
    for(const [id,r] of rowEls){
-     const at=term?r.lower.indexOf(term):0;
-     const subAt=term&&r.sub?r.subLower.indexOf(term):-1;
-     const shown=at>=0||subAt>=0;
-     r.item.style.display=shown?'':'none';
+     const shown=!term||r.lower.includes(term)||!!r.subLower?.includes(term);
+     if(r.shown!==shown){r.shown=shown;r.item.style.display=shown?'':'none'}
      if(!shown)continue;
      items.set(id,r.item);
-     if(r.term===term)continue;
-     r.term=term;
-     highlight(r.em,r.text,at,term.length);
-     if(r.small)highlight(r.small,r.sub,subAt,term.length);
+     if(r.term!==term)stale.push(r);
    }
-   list.scrollTop=scroll;rail.scrollTop=miniScroll;
-   status.textContent=items.size?idleStatus():'일치하는 질문이 없습니다.';
+   markRows(stale,term,60);
+   // Enough rows to fill the floating panel to its full height, whatever their size: its layout
+   // then no longer depends on them.
+   host.classList.toggle('long',items.size>=40);
+   if(scroll)list.scrollTop=scroll;
+   if(miniScroll)rail.scrollTop=miniScroll;
+   setText(status,items.size?idleStatus():'일치하는 질문이 없습니다.');
    decorate();
-   track();
+   track(cause||'list');
  }
  function scan(direction){clearTimeout(job);
    job=null;
@@ -446,9 +457,16 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  const observer=new MutationObserver(changes=>{
    route();
    if(job)return;
+   // An answer being written reports the same few elements over and over.
+   let last,answering=false;
    for(const c of changes){
-     if(c.target.closest?.('[data-message-author-role="assistant"]'))continue;
-     if(c.target.parentElement?.closest(ChatNavAdapter.user)||c.target.matches?.(ChatNavAdapter.user)){schedule();return}
+     const el=c.target.nodeType===1?c.target:c.target.parentElement;
+     if(el!==last){
+       last=el;
+       answering=!!el?.closest('[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]');
+       if(!answering&&el?.closest(ChatNavAdapter.user)){schedule();return}
+     }
+     if(answering)continue;
      for(const n of [...c.addedNodes,...c.removedNodes])if(n.nodeType===1&&n!==host&&(n.matches(ChatNavAdapter.user)||n.querySelector(ChatNavAdapter.user))){schedule();return}
    }
  });
@@ -490,11 +508,11 @@ nav button:hover:after{opacity:1;width:18px}nav button.on:after{width:26px;backg
  $('#closeBtn').onclick=()=>{show('mini');save()};
  // Coalesce keystrokes that queue up behind a redraw into a single redraw.
  let searchTimer=0;
- search.oninput=()=>{if(searchTimer)return;searchTimer=setTimeout(()=>{searchTimer=0;draw()},0)};
+ search.oninput=()=>{if(searchTimer)return;searchTimer=setTimeout(()=>{searchTimer=0;draw('search')},0)};
  // A ShadowRoot has no onkeydown property, so this has to be a listener.
  shadow.addEventListener?.('keydown',e=>{
    if(e.isComposing)return;
-   if(e.key==='Enter'&&shadow.activeElement===search){if(searchTimer){clearTimeout(searchTimer);searchTimer=0;draw()}items.values().next().value?.click()}
+   if(e.key==='Enter'&&shadow.activeElement===search){if(searchTimer){clearTimeout(searchTimer);searchTimer=0;draw('search')}items.values().next().value?.click()}
    if(e.key==='Escape'){e.stopPropagation();if(nav.busy){interrupt()}else if(search.value){search.value='';draw()}else{show('mini');save()}}});
  const grip=$('#grip');
  grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);

@@ -1,5 +1,7 @@
 const ChatNavAdapter = (() => {
-  const user = '[data-user-message-bubble],[data-message-author-role="user"],[data-turn="user"]';
+  // The search unit is the box around a whole question; a question sent as a file alone has no bubble.
+  const user = '[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble],[data-message-author-role="user"],[data-turn="user"]';
+  const conversationMark = '[data-chatgpt-selection-conversation-id]';
   const wrapper = '[data-turn-key],[data-turn-id],[data-testid^="conversation-turn-"]';
   const attachmentOnly = new Set(['이미지 첨부', '파일 첨부']);
   // Titles are one plain line: drop the markdown marks people type and answers use.
@@ -29,33 +31,51 @@ const ChatNavAdapter = (() => {
       if (heading) return tidy(heading).slice(0, 120);
     }
   }
-  // Headings of the answers on screen, matched to their question by turn number.
+  // Headings of the answers on screen. A turn box holds its question and answer together;
+  // the older layout has a turn each, matched by turn number.
   function addHeadings(root, rows) {
-    if (!rows.some(r => r.order !== undefined)) return;
     const turns = new Map();
-    for (const turn of root.querySelectorAll('[data-testid^="conversation-turn-"]')) {
-      const n = turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/)?.[1];
-      if (n) turns.set(Number(n), turn);
+    if (rows.some(r => r.order !== undefined)) {
+      for (const turn of root.querySelectorAll('[data-testid^="conversation-turn-"]')) {
+        const n = turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/)?.[1];
+        if (n) turns.set(Number(n), turn);
+      }
     }
     for (const row of rows) {
-      const heading = turns.get(row.order + 1)?.querySelector?.(
-        '[data-message-author-role="assistant"] :is(h1,h2,h3,h4):not(.sr-only)');
+      const heading = row.node?.closest?.('[data-turn-key]')?.querySelector?.(
+        '[data-chatgpt-search-unit-key$=":assistant"] :is(h1,h2,h3,h4):not(.sr-only)') ||
+        turns.get(row.order + 1)?.querySelector?.(
+          '[data-message-author-role="assistant"] :is(h1,h2,h3,h4):not(.sr-only)');
       const sub = heading?.textContent.replace(/\s+/g, ' ').trim().slice(0, 120);
       if (sub) row.sub = sub;
     }
+  }
+  // Most scans meet the same bubbles with the same text again.
+  const titles = new WeakMap();
+  function titleOf(bubble, raw) {
+    const hit = titles.get(bubble);
+    if (hit?.raw === raw) return hit.title;
+    const title = tidy(raw.replace(/\s+/g,' ').trim());
+    titles.set(bubble, {raw, title});
+    return title;
   }
   function extract(root, cid) {
     const items = new Map();
     // Both checks below used to walk every bubble's ancestors up to the root. Matches come in
     // document order, so a nested match always follows the outer one it sits in; and the owner
     // lookup is only needed when the page marks conversations at all.
-    const scoped = !!cid && (typeof root.querySelector !== 'function' || !!root.querySelector('[data-chatgpt-selection-conversation-id]'));
+    const scoped = !!cid && (typeof root.querySelector !== 'function' || !!root.querySelector(conversationMark));
     let outer = null;
     for (const node of root.querySelectorAll(user)) {
       if (outer && outer !== node && typeof outer.contains === 'function' ? outer.contains(node) : node.parentElement?.closest(user)) continue;
       outer = node;
+      // ChatGPT keeps the conversation you just left in the page, hidden.
+      if (typeof node.checkVisibility === 'function' && !node.checkVisibility()) continue;
       const turn = node.closest(wrapper) || node;
-      const owner = scoped ? node.closest('[data-chatgpt-selection-conversation-id]')?.getAttribute('data-chatgpt-selection-conversation-id') : undefined;
+      // The mark sits around the question or, in the turn box, beside it. It also catches the
+      // previous conversation in the moment before the page hides it.
+      const mark = scoped ? node.closest(conversationMark) || turn.querySelector?.(conversationMark) : null;
+      const owner = mark?.getAttribute('data-chatgpt-selection-conversation-id');
       if (owner && cid && owner !== cid) continue;
       const author=node.querySelector('[data-message-author-role="user"]')||node;
       const bubble=author.querySelector('[data-user-message-bubble]')||author;
@@ -68,10 +88,12 @@ const ChatNavAdapter = (() => {
       const aliases = [...new Set(keys.filter(k => typeof k === 'string' && k))];
       const id = aliases[0] || bubble;
       const content = bubble.querySelector('.whitespace-pre-wrap') || bubble;
-      const rawText = content.textContent.replace(/\s+/g,' ').trim();
+      // A search unit without a bubble holds only attachment cards: the list's label names them better.
+      const bare = bubble === node && !!node.matches?.('[data-chatgpt-search-unit-key]');
+      const rawText = bare ? '' : titleOf(bubble, content.textContent);
       if (!rawText && node.matches?.('[data-turn="user"]') &&
         !node.querySelector('[data-message-author-role="user"],[data-user-message-bubble],img')) continue;
-      const text = rawText ? tidy(rawText) : (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
+      const text = rawText || (bubble.querySelector('img')?'이미지 첨부':'파일 첨부');
       const seq=turn.getAttribute('data-testid')?.match(/^conversation-turn-(\d+)$/);
       items.set(id,{id,text,node:bubble,order:seq?Number(seq[1]):undefined,aliases});
     }
@@ -246,6 +268,12 @@ const ChatNavAdapter = (() => {
     rowIds() {
       if (this.idsFor !== this.rows) { this.ids = new Set(this.rows.map(r => r.id)); this.idsFor = this.rows; }
       return this.ids;
+    }
+
+    // Place of a question in the list, or -1. Indexed once per rows array, like rowIds.
+    positionOf(id) {
+      if (this.placesFor !== this.rows) { this.places = new Map(this.rows.map((r, i) => [r.id, i])); this.placesFor = this.rows; }
+      return this.places.get(id) ?? -1;
     }
 
     canonical(id) {

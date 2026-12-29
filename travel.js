@@ -49,7 +49,10 @@ const ChatNavTravel=(()=>{
 
  function trackPosition(index, threshold=115) {
    const raw=index.mounted || [...index.nodes];
-   const nodes=raw.filter(([,n])=>n&&n.isConnected!==false);
+   // Runs on every scrolled frame: copy the list only when something in it is gone.
+   let gone=false;
+   for(let i=0;i<raw.length&&!gone;i++){const n=raw[i][1];gone=!n||n.isConnected===false}
+   const nodes=gone?raw.filter(([,n])=>n&&n.isConnected!==false):raw;
    if(!nodes.length)return index.active;
    const sc=index.scroller;
    if(sc&&Number.isFinite(sc.scrollHeight)&&Number.isFinite(sc.clientHeight)&&sc.scrollHeight>sc.clientHeight+2){
@@ -84,10 +87,36 @@ const ChatNavTravel=(()=>{
    };
  }
 
+ const anchorAttrs=['data-message-id','data-turn-id','data-turn-key','data-testid'];
+ const anchorSelector='[data-message-id],[data-turn-id],[data-turn-key],[data-testid^="conversation-turn-"]';
+ const viewTop=el=>el===globalThis.document?.scrollingElement?0:el.getBoundingClientRect?.().top||0;
+ // Where the view is, as "this far into that turn" plus the distance from the end. Older turns load
+ // above and answers render late, so pixels counted from the top go stale.
+ function capture(el){
+   const point={y:el.scrollTop,fromEnd:el.scrollHeight-el.scrollTop};
+   if(!globalThis.CSS?.escape||!el.querySelectorAll)return point;
+   const line=viewTop(el)+80;
+   let hit;
+   for(const n of el.querySelectorAll(anchorSelector)){
+     const r=n.getBoundingClientRect();
+     if(!r.height)continue;
+     if(r.top>line){hit??=n;break}
+     if(r.bottom>line)hit=n;
+   }
+   const attr=hit&&anchorAttrs.find(a=>hit.getAttribute(a));
+   if(attr){
+     point.key=hit.getAttribute(attr);
+     point.selector='['+attr+'="'+CSS.escape(point.key)+'"]';
+     point.offset=hit.getBoundingClientRect().top-viewTop(el);
+   }
+   return point;
+ }
+
  function createNavigator(index, {scan, onStart, report, beforeLand, onLand, loadAll, onFail}) {
-   let generation=0,busy=false;
+   let generation=0,busy=false,holding=0;
    const turnSelector='[data-testid^="conversation-turn-"]';
    function stop(){generation++;busy=false}
+   function release(){holding++}
    const canonical=id=>typeof index.canonical==='function'?index.canonical(id):id;
    const nodeOf=id=>typeof index.resolveNode==='function'?index.resolveNode(id):index.nodes.get(id);
    const mountedNow=id=>!!nodeOf(id)?.isConnected;
@@ -135,7 +164,8 @@ const ChatNavTravel=(()=>{
      }
      if(index.scroller?.isConnected&&isScrollable(index.scroller))return index.scroller;
      const legacy=document.querySelector?.('.thread-scroll-container');
-     if(legacy)return legacy;
+     // The conversation left behind keeps its scroller, hidden, ahead of the current one.
+     if(legacy&&legacy.checkVisibility?.()!==false)return legacy;
      const main=document.querySelector?.('main');
      if(main){
        const candidates=[];
@@ -197,8 +227,13 @@ const ChatNavTravel=(()=>{
      if(!Number.isSafeInteger(order))return null;
      return document.querySelector('[data-testid="conversation-turn-'+order+'"]');
    }
+   let places,placesFor;
+   function positions(){
+     if(placesFor!==index.rows||places.size!==index.rows.length){placesFor=index.rows;places=new Map(index.rows.map((r,i)=>[r.id,i]))}
+     return places;
+   }
    function mountedBounds(){
-     const pos=new Map(index.rows.map((r,i)=>[r.id,i]));
+     const pos=positions();
      let first=Infinity,last=-1,firstNode=null,lastNode=null;
      const record=(nid,n)=>{
        if(!n?.isConnected)return;
@@ -474,14 +509,27 @@ const ChatNavTravel=(()=>{
      }
      return mountedNow(id);
    }
-   // The target unmounted while landing (virtualizer reflow). Find it again once instead of rolling back.
+   // Scroll toward where the target's turn starts: its own box, else the end of the nearest earlier
+   // turn still in the page, from which the ones after it mount.
+   function reach(id,el){
+     const own=anchorFor(id);
+     let top=own?.isConnected?own.getBoundingClientRect().top:NaN;
+     for(let i=index.rows.findIndex(r=>r.id===id)-1;i>=0&&!Number.isFinite(top);i--){
+       const before=anchorFor(index.rows[i].id);
+       const turn=before?.closest?.('[data-turn-key]')||before;
+       if(turn?.isConnected)top=turn.getBoundingClientRect().bottom;
+     }
+     if(!Number.isFinite(top))return false;
+     el.scrollTo({top:el.scrollTop+top-topEdge(el),behavior:'instant'});
+     return true;
+   }
+   // The target unmounted while landing (virtualizer reflow). Find it again instead of rolling back.
    async function recover(id,el,reverse,valid,wait,diag){
      scan();
      if(mountedNow(id))return true;
-     const a=anchorFor(id);
-     if(a?.isConnected){
-       el.scrollTo({top:el.scrollTop+a.getBoundingClientRect().top-topEdge(el),behavior:'instant'});
-       const r=await mountWithin(id,0,valid,wait,160);
+     if(reach(id,el)){
+       // A heavy turn can take close to a second to render again.
+       const r=await mountWithin(id,0,valid,wait,1500);
        if(r==='cancelled')return false;
        if(r==='found')return true;
      }
@@ -498,7 +546,7 @@ const ChatNavTravel=(()=>{
      let reverse=getComputedStyle(el).flexDirection==='column-reverse';
      if(id!=null){
        // Rollback always targets the scroller we started from, even if landing switches containers.
-       const originEl=el,start=el.scrollTop;
+       const originEl=el,start=el.scrollTop,origin=options.from?.el===el?options.from.point:capture(el);
        const valid=()=>token===generation&&index.path===location.pathname&&el.isConnected;
        const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
        let ok=false,reason='unknown',switchedStart;
@@ -556,11 +604,10 @@ const ChatNavTravel=(()=>{
          beforeLand();
          // Frame-paced: two consecutive steady, aligned checks land at once; slow reflows still get ~1.2s.
          const waits=[16,16,32,48,64,96,128,160,200,240,240];
-         let stableCount=0,nativeTries=0,recovered=false,prevTop=NaN;
+         let stableCount=0,nativeTries=0,recoveries=0,prevTop=NaN;
          const tryRecover=async()=>{
-           if(recovered)return false;
-           recovered=true;
-           diag.recovered=true;
+           if(recoveries>=3)return false;
+           diag.recovered=++recoveries;
            return await recover(id,el,reverse,valid,wait,diag)&&valid();
          };
          for(let attempt=0;attempt<waits.length;attempt++){
@@ -611,7 +658,7 @@ const ChatNavTravel=(()=>{
            index.offsets.set(id,el.scrollTop);
            index.offsetHeights?.set(id,el.scrollHeight);
            onLand(id);
-           settleAfterLand(id,el,token);
+           hold(el,()=>keepTarget(id,el));
            if(typeof console!=='undefined'&&console.debug){
              const t=now();
              console.debug('[ChatNav] jump '+Math.round(t-t0)+'ms (find '+Math.round(tFound-t0)+' / land '+Math.round(t-tFound)+(diag.steps?' / steps '+diag.steps:'')+')');
@@ -624,7 +671,7 @@ const ChatNavTravel=(()=>{
            index.offsets.delete(id);
            index.offsetHeights?.delete(id);
            if(el!==originEl&&Number.isFinite(switchedStart)&&el.isConnected&&el.scrollTop!==switchedStart)el.scrollTo({top:switchedStart,behavior:'instant'});
-           if(originEl.scrollTop!==start)originEl.scrollTo({top:start,behavior:'instant'});
+           await restore(originEl,origin);
            if(typeof console!=='undefined'&&console.warn)console.warn('[ChatNav] jump failed:',reason,{id,scrollTop:originEl.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,...diag});
            report('질문 위치를 확인하지 못했습니다. 전체 탐색으로 위치를 갱신해 주세요.');
            if(typeof onFail==='function')onFail(id,reason);
@@ -650,13 +697,13 @@ const ChatNavTravel=(()=>{
        }catch{}
        if(cancelled())return;
      }
-     const saved=el.scrollTop,anchor=[...index.nodes].find(([,n])=>n?.isConnected&&n.getBoundingClientRect().bottom>80);
+     const origin=capture(el),saved=el.scrollTop,anchor=[...index.nodes].find(([,n])=>n?.isConnected&&n.getBoundingClientRect().bottom>80);
      const offset=anchor?.[1].getBoundingClientRect().top;
      const wait=ms=>new Promise(r=>setTimeout(r,ms));
      const label=forceWalk?'질문 위치 갱신 중 · ':'전체 질문 탐색 중 · ';
      const read=d=>{scan(d);report(label+index.rows.length+'개')};
      const seen=()=>{
-       const pos=new Map(index.rows.map((r,i)=>[r.id,i]));
+       const pos=positions();
        return (index.mounted||[]).filter(([,n])=>n?.isConnected!==false).map(([id])=>pos.get(id)).filter(Number.isInteger);
      };
      const run=dir=>walk({el,reverse,read,stop:cancelled,wait,dir,hit:()=>false,seen,complete:!!index.authoritative});
@@ -671,33 +718,106 @@ const ChatNavTravel=(()=>{
        }
      }finally{
        if(!cancelled()){
-         el.scrollTo({top:saved,behavior:'instant'});
+         await restore(el,origin);
          await wait(160);
          if(!cancelled()){
            scan();
-           const origin=anchor&&index.nodes.get(anchor[0]);
-           if(origin?.isConnected)el.scrollBy({top:origin.getBoundingClientRect().top-offset,behavior:'instant'});
+           const node=anchor&&index.nodes.get(anchor[0]);
+           if(node?.isConnected)el.scrollBy({top:node.getBoundingClientRect().top-offset,behavior:'instant'});
            report(finished?(forceWalk?'위치 갱신 완료 · ':'탐색 종료 · ')+index.rows.length+'개 확인':'탐색 시간 초과 · 일부 질문만 확인');
          }
        }
        if(token===generation)busy=false;
      }
    }
-   // Landing now ends after a couple of steady frames, so watch briefly for a late reflow
-   // (images, code highlighting) and re-align once, unless the user scrolled or jumped again.
-   function settleAfterLand(id,el,token){
+   // Heights of the scroller and of each mounted turn. The page updates the total a moment after a
+   // turn changes and moves the view in between, which the total alone reads as a reader scrolling.
+   const measure=(el,turns)=>({total:el.scrollHeight,turns,heights:turns.map(n=>n.offsetHeight)});
+   // The turns in the page, searched for again only after something was added or removed.
+   function turnList(el){
+     const find=()=>[...el.querySelectorAll?.(anchorSelector)||[]];
+     if(typeof MutationObserver!=='function'||el.nodeType!==1)return {get:find,end(){}};
+     let turns;
+     const watch=new MutationObserver(()=>{turns=undefined});
+     watch.observe(el,{childList:true,subtree:true,attributes:true,attributeFilter:anchorAttrs});
+     return {get(){if(watch.takeRecords().length)turns=undefined;return turns??=find()},end(){watch.disconnect()}};
+   }
+   function reshaped(a,b){
+     if(a.total!==b.total)return true;
+     if(a.turns===b.turns)return b.heights.some((h,i)=>h!==a.heights[i]);
+     const before=new Map(a.turns.map((n,i)=>[n,a.heights[i]]));
+     return b.turns.some((n,i)=>before.has(n)&&before.get(n)!==b.heights[i]);
+   }
+   // ChatGPT mounts a turn with its question only and fills in the answers one by one for a few
+   // seconds, and each can push the place just shown out of view. Keep correcting it until the page
+   // has been quiet for a moment. A new jump, or the reader taking over (release), ends it. The
+   // page also moves scrollTop when a turn changes height, so only a scroll without one is the reader's.
+   function hold(el,correct){
      if(typeof setTimeout!=='function')return;
-     let expected=el.scrollTop;
-     for(const ms of [150,450])setTimeout(()=>{
-       if(token!==generation||index.path!==location.pathname||!el.isConnected)return;
-       if(Math.abs(el.scrollTop-expected)>2)return;
-       const target=nodeOf(id);
-       if(!target?.isConnected)return;
-       const delta=target.getBoundingClientRect().top-topEdge(el);
-       if(Math.abs(delta)<=12)return;
-       el.scrollBy({top:delta,behavior:'instant'});
+     const mine=++holding,token=generation,path=index.path;
+     const turns=turnList(el);
+     let quiet=0,total=0,shape=measure(el,turns.get()),expected=el.scrollTop;
+     const tick=()=>{
+       if(mine!==holding||token!==generation||index.path!==path||globalThis.location?.pathname!==path||!el.isConnected){turns.end();return}
+       const now=measure(el,turns.get()),resized=reshaped(shape,now),before=el.scrollTop;
+       if(!resized&&Math.abs(before-expected)>2){turns.end();return}
+       // false: not where it belongs yet (an answer still to render), so this is not a quiet moment.
+       const settled=correct()!==false;
+       quiet=resized||!settled||Math.abs(el.scrollTop-before)>2?0:quiet+100;
        expected=el.scrollTop;
-     },ms);
+       shape=expected===before?now:measure(el,turns.get());
+       total+=100;
+       // Blocks inside a long answer can still fold away a few seconds after it shows.
+       if(quiet<3000&&total<15000)setTimeout(tick,100);
+       else turns.end();
+     };
+     setTimeout(tick,100);
+   }
+   function keepTarget(id,el){
+     let target=nodeOf(id);
+     if(!target?.isConnected){scan();target=nodeOf(id)}
+     if(!target?.isConnected){reach(id,el);return false}
+     align(el,target);
+     return Math.abs(target.getBoundingClientRect().top-topEdge(el))<=2;
+   }
+   // Back to a captured place. Its turn may be outside the mounted window by now: then look for that
+   // question as a jump would, and only without one go by the distance from the end.
+   async function restore(el,point){
+     const token=generation;
+     const valid=()=>token===generation&&index.path===location.pathname&&el.isConnected;
+     const correct=()=>{
+       const n=point.selector&&document.querySelector(point.selector);
+       if(!n?.isConnected)return null;
+       const r=n.getBoundingClientRect();
+       // A turn still waiting for its answer is short: stay inside it until it has grown.
+       const delta=r.top-viewTop(el)-Math.max(point.offset,Math.min(0,100-r.height));
+       if(Math.abs(delta)>1)el.scrollBy({top:delta,behavior:'instant'});
+       // Found, but only settled once the saved offset itself is reached.
+       return Math.abs(n.getBoundingClientRect().top-viewTop(el)-point.offset)<=2;
+     };
+     if(correct()===null){
+       const reverse=getComputedStyle(el).flexDirection==='column-reverse';
+       const id=point.key&&canonical(point.key);
+       if(id&&index.rows.some(r=>r.id===id)){
+         const was=busy;
+         busy=true;
+         try{await seekToRow(id,el,reverse,valid,ms=>new Promise(r=>setTimeout(r,ms)),{})}
+         finally{if(token===generation)busy=was}
+         if(!valid())return;
+       }
+       if(correct()===null){
+         const y=!reverse&&Number.isFinite(point.fromEnd)?el.scrollHeight-point.fromEnd:point.y;
+         if(el.scrollTop!==y)el.scrollTo({top:y,behavior:'instant'});
+         correct();
+       }
+     }
+     hold(el,()=>{
+       const settled=correct();
+       if(settled!==null||!point.key)return settled;
+       // Answers rendering above pushed the turn out of the window: head back to it.
+       reach(canonical(point.key),el);
+       return false;
+     });
    }
    function topEdge(sc){
      return Math.max(80,(sc===globalThis.document?.scrollingElement?0:sc.getBoundingClientRect?.().top||0)+16);
@@ -706,8 +826,8 @@ const ChatNavTravel=(()=>{
      const delta=target.getBoundingClientRect().top-topEdge(sc);
      if(Math.abs(delta)>1)sc.scrollBy({top:delta,behavior:'instant'});
    }
-   return {stop,container,travel,get busy(){return busy}};
+   return {stop,release,restore,container,travel,get busy(){return busy}};
  }
- return {logical,combine,walk,trackPosition,createActiveLock,createNavigator};
+ return {logical,combine,walk,trackPosition,createActiveLock,capture,createNavigator};
 })();
 if(typeof module!=='undefined')module.exports=ChatNavTravel;
