@@ -5,9 +5,12 @@ test('updating a long thread builds the row id set once per update, not once per
  const idx=new QuestionIndex('/c/x');
  const fresh=Array.from({length:2000},(_,i)=>({id:'m'+i,text:'q'+i,node:{isConnected:true}}));
  idx.update(fresh,{scrollTop:0},1);
- const t=Date.now();
- for(let k=0;k<5;k++)idx.update(fresh,{scrollTop:0},1);
- assert.ok(Date.now()-t<500,'5 updates of 2000 rows took '+(Date.now()-t)+'ms');
+ // Count id reads instead of timing: a busy machine cannot change the count, while a set rebuilt
+ // for each bubble reads every row 2000 times over.
+ let reads=0;
+ for(const row of idx.rows){const id=row.id;Object.defineProperty(row,'id',{enumerable:true,get(){reads++;return id}})}
+ idx.update(fresh,{scrollTop:0},1);
+ assert.ok(reads>=2000&&reads<=2000*10,'one update of 2000 rows read row ids '+reads+' times');
  idx.fold('m1','m0');
  assert.equal(idx.rowIds().has('m1'),false,'a fold replaces rows and the Set follows');
 });

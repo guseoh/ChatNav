@@ -15,17 +15,29 @@ function setup({at=900,height=40,scrollHeight=5000}={}){
  const nav=createNavigator(index,{scan(){},onStart(){},beforeLand(){},onLand(){lands++},report(){}});
  return {nav,sc,node,lands:()=>lands};
 }
-const timed=async fn=>{const t=Date.now();const r=await fn();return {r,ms:Date.now()-t}};
-test('a mounted question lands within a few frames',async()=>{
+// A virtual clock: the time counted is the waiting the navigator asks for, so a busy machine cannot
+// change it. Timers stay mocked until the test ends.
+async function timed(t,fn){
+ t.mock.timers.enable({apis:['setTimeout']});
+ let done=false,ms=0;
+ const run=fn().finally(()=>done=true);
+ for(;;){
+  await new Promise(setImmediate);
+  if(done)return {r:await run,ms};
+  if(ms>=10000)throw new Error('still travelling after '+ms+'ms');
+  t.mock.timers.tick(1);ms++;
+ }
+}
+test('a mounted question lands within a few frames',async t=>{
  const {nav,sc}=setup();
- const {r,ms}=await timed(()=>nav.travel('x'));
+ const {r,ms}=await timed(t,()=>nav.travel('x'));
  assert.equal(r,true);assert.equal(sc.scrollTop,820);
  assert.ok(ms<120,'landed in '+ms+'ms');
 });
-test('the first question lands at once even when it sits above the alignment line',async()=>{
+test('the first question lands at once even when it sits above the alignment line',async t=>{
  // At scrollTop 0 a short bubble at y=20 can never reach the 80px line.
  const {nav,sc,lands}=setup({at:20,height:30});
- const {r,ms}=await timed(()=>nav.travel('x'));
+ const {r,ms}=await timed(t,()=>nav.travel('x'));
  assert.equal(r,true);assert.equal(sc.scrollTop,0);assert.equal(lands(),1);
  assert.ok(ms<120,'landed in '+ms+'ms');
 });
@@ -68,19 +80,19 @@ function virtual({questions,scrollHeight=20000}){
  const nav=createNavigator(index,{scan(){},onStart(){},beforeLand(){},onLand(){},report(){}});
  return {nav,sc,index};
 }
-test('an API row between numbered rows is reached through its implied turn number',async()=>{
+test('an API row between numbered rows is reached through its implied turn number',async t=>{
  // Rows from the API list have no turn number; neighbours 3 and 7 imply 5 for the middle one.
  const {nav,sc}=virtual({questions:[
   {id:'a',at:200,order:3,turn:3},{id:'x',at:16080,turn:5},{id:'b',at:19000,order:7,turn:7}]});
- const {r,ms}=await timed(()=>nav.travel('x'));
+ const {r,ms}=await timed(t,()=>nav.travel('x'));
  assert.equal(r,true);assert.equal(sc.scrollTop,16000);
  assert.ok(ms<200,'landed in '+ms+'ms');
 });
-test('a stale cached offset is rescaled into the estimate instead of dropped',async()=>{
+test('a stale cached offset is rescaled into the estimate instead of dropped',async t=>{
  // Saved at height 16000; the thread is now 20000 tall, so 12800 maps to 16000.
  const {nav,sc,index}=virtual({questions:[{id:'a',at:200},{id:'x',at:16080},{id:'b',at:19000}]});
  index.offsets.set('x',12800);index.offsetHeights.set('x',16000);
- const {r,ms}=await timed(()=>nav.travel('x'));
+ const {r,ms}=await timed(t,()=>nav.travel('x'));
  assert.equal(r,true);assert.equal(sc.scrollTop,16000);
  assert.ok(ms<250,'landed in '+ms+'ms');
 });
